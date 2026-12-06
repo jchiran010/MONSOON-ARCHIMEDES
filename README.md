@@ -32,7 +32,14 @@ An interactive 2D amphibious vehicle adventure game built with HTML5 Canvas, CSS
 ```text
 Monsoon-Archimedes/
 ├── index.html
+├── manifest.webmanifest
+├── package.json
+├── CHANGELOG.md
+├── LICENSE
 ├── README.md
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── assets/
 │   ├── audio/
 │   │   └── README.md
@@ -43,16 +50,26 @@ Monsoon-Archimedes/
 │   ├── hud.css
 │   └── style.css
 ├── docs/
-│   └── ARCHITECTURE.md
-└── js/
-    ├── audio.js
-    ├── levels.js
-    ├── main.js
-    ├── physics.js
-    ├── renderer.js
-    └── ui.js
+│   ├── ARCHITECTURE.md
+│   └── GAMEPLAY_GUIDE.md
+├── js/
+│   ├── audio.js
+│   ├── levels.js
+│   ├── main.js
+│   ├── physics.js
+│   ├── renderer.js
+│   └── ui.js
+└── tests/
+    ├── physics.test.js
+    └── ui.test.js
 ```
 
-## Running Locally or on GitHub Pages
+## Running Locally, Testing, & Deployment
 
-Open `index.html` in a modern browser, or serve the folder with any static file server (or enable GitHub Pages from the repository's `main` branch root).
+- **Play Online (GitHub Pages)**: <https://jchiran010.github.io/MONSOON-ARCHIMEDES/>
+- **Run Locally**: Open `index.html` in any modern desktop browser (zero build step or backend required).
+- **Run Automated Verification**:
+  ```bash
+  npm test
+  ```
+  Runs [tests/physics.test.js](tests/physics.test.js) (syntax check, full 3-level playthrough simulation, buoyancy, and reverse controls) and [tests/ui.test.js](tests/ui.test.js) (asset integrity, DOM references, and screen/state transitions).
