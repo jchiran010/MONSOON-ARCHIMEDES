@@ -201,6 +201,7 @@
 
 .ctrl-btn {
   appearance: none;
+  touch-action: none;
   background: rgba(12, 31, 45, 0.74);
   border: 1px solid rgba(125, 211, 252, 0.3);
   color: #e0f2fe;
@@ -231,5 +232,20 @@
     order: 3;
     max-width: 100%;
     min-width: 100%;
+  }
+}
+
+@media (max-width: 680px) {
+  .hud-stats-row {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .touch-controls {
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: center;
+  }
+  .ctrl-btn {
+    padding: 8px 10px;
+    font-size: 0.76rem;
   }
 }
