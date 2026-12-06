@@ -168,6 +168,14 @@ body {
   transform: translateY(0);
 }
 
+.btn:focus-visible,
+.hud-btn:focus-visible,
+.ctrl-btn:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.25);
+}
+
 .btn-lg {
   padding: 14px 24px;
   font-size: 1.08rem;

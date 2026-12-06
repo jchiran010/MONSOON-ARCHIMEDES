@@ -116,7 +116,7 @@
     </div>
 
     <!-- MAIN MENU -->
-    <section id="screenMainMenu" class="overlay-screen" aria-label="Main Menu">
+    <section id="screenMainMenu" class="overlay-screen" role="dialog" aria-modal="true" aria-label="Main Menu">
       <div class="panel menu-panel">
         <img src="assets/images/logo.svg" alt="Monsoon Archimedes Logo" class="menu-logo" />
         <h1 class="game-title">MONSOON ARCHIMEDES</h1>
@@ -138,7 +138,7 @@
     </section>
 
     <!-- LEVEL SELECTION SCREEN -->
-    <section id="screenLevelSelect" class="overlay-screen hidden" aria-label="Level Selection">
+    <section id="screenLevelSelect" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-label="Level Selection">
       <div class="panel wide-panel">
         <div class="panel-header">
           <h2>Select Monsoon Sector</h2>
@@ -151,7 +151,7 @@
     </section>
 
     <!-- INSTRUCTIONS SCREEN -->
-    <section id="screenInstructions" class="overlay-screen hidden" aria-label="Game Instructions">
+    <section id="screenInstructions" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-label="Game Instructions">
       <div class="panel wide-panel">
         <div class="panel-header">
           <h2>Expedition Manual &amp; Archimedes Physics</h2>
@@ -188,7 +188,7 @@
     </section>
 
     <!-- PAUSE OVERLAY -->
-    <section id="screenPause" class="overlay-screen hidden" aria-label="Game Paused">
+    <section id="screenPause" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-label="Game Paused">
       <div class="panel compact-panel">
         <h2>Expedition Paused</h2>
         <p id="pauseLevelInfo" class="muted-text">Level 1 — Rainy Roads</p>
@@ -202,7 +202,7 @@
     </section>
 
     <!-- LEVEL COMPLETE OVERLAY -->
-    <section id="screenLevelComplete" class="overlay-screen hidden" aria-label="Level Complete">
+    <section id="screenLevelComplete" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-label="Level Complete">
       <div class="panel compact-panel">
         <div class="badge-pill success">SECTOR CLEARED</div>
         <h2 id="completeTitle">Level 1 Complete!</h2>
@@ -217,7 +217,7 @@
     </section>
 
     <!-- GAME OVER OVERLAY -->
-    <section id="screenGameOver" class="overlay-screen hidden" aria-label="Game Over">
+    <section id="screenGameOver" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-label="Game Over">
       <div class="panel compact-panel">
         <div class="badge-pill danger">EXPEDITION FAILED</div>
         <h2 id="gameOverTitle">Rover Disabled</h2>
@@ -232,7 +232,7 @@
     </section>
 
     <!-- FINAL VICTORY OVERLAY -->
-    <section id="screenVictory" class="overlay-screen hidden" aria-label="Campaign Victory">
+    <section id="screenVictory" class="overlay-screen hidden" role="dialog" aria-modal="true" aria-label="Campaign Victory">
       <div class="panel wide-panel victory-panel">
         <div class="badge-pill success">EXPEDITION ACCOMPLISHED</div>
         <h2>MONSOON CONQUERED!</h2>
