@@ -151,6 +151,17 @@
 
     _bindEvents() {
       global.addEventListener('resize', () => this.renderer.resize());
+      global.addEventListener('blur', () => this._clearInputs());
+      if (typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            this._clearInputs();
+            if (this.mode === 'playing') {
+              this.pauseGame();
+            }
+          }
+        });
+      }
 
       // Keyboard input
       global.addEventListener('keydown', (e) => {
