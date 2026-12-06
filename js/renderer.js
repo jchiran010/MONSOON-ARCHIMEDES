@@ -515,12 +515,30 @@
       // Inflatable Archimedes Auxiliary Pontoons (expand on Hydro Surge)
       if (v.pontoonInflation > 0.04) {
         const inf = v.pontoonInflation;
+        ctx.save();
+        ctx.fillStyle = `rgba(34, 211, 238, ${0.22 * inf})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 14, 62 + inf * 10, 14 + inf * 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
         ctx.fillStyle = '#38bdf8';
         ctx.strokeStyle = '#e0f2fe';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.roundRect(-56, 4, 112, 11 + inf * 9, 8);
         ctx.fill();
+        ctx.stroke();
+      }
+
+      // Subtle Archimedes waterline ripple when buoyant in water
+      if (v.inWater) {
+        const rippleW = 54 + Math.sin(t * 7) * 4;
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.52)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(-rippleW, 16);
+        ctx.lineTo(rippleW, 16);
         ctx.stroke();
       }
 
