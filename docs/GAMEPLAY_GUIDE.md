@@ -1,24 +1,15 @@
-# Monsoon Archimedes — Gameplay & Physics Guide
+# Gameplay Guide — Monsoon Archimedes (G0751)
 
-## Archimedes' Principle in Action
+## Objective
+Fill every **Upper Cistern** on the hillside terrace by driving your rotate-driven Archimedes buggy between terraced sluice pumps, spinning the helical screws to lift incoming water parcels, managing **every-3rd-activation conveyor reversals**, and dodging **overflowing monsoon runoff**.
 
-The amphibious rover **MK-IV** calculates buoyancy dynamically across 5 hull keel stations every physics sub-step (`dt / 2`):
+## Controls
+- **Drive Left / Right**: `A` / `D` or `←` / `→` (or click anywhere on a terrace)
+- **Climb / Descend Stone Ramps**: `W` / `S` or `↑` / `↓` (or click the destination terrace)
+- **Rotate Archimedes Screw**: Hold `Space`, `E`, `Q`, click-and-hold on a docked screw-pump, scroll Mouse Wheel, or use the bottom control dock buttons
+- **Pause / Instant Restart / Mute**: `P` (or `Esc`), `R`, `M`
 
-- **Displaced Volume**: Each station measures submerged depth beneath the animated wave surface (`getWaterSample`).
-- **Buoyant Lift**: Upward buoyant force scales with fluid density and submerged hull depth ($F_b = \rho \cdot g \cdot V_{\text{sub}}$).
-- **Restoring Pitch Torque**: If the front of the hull dips deeper than the rear, stronger upward buoyancy at the bow creates a restoring counter-clockwise torque that helps stabilize the rover in waves.
-- **Hydro Surge (`Space`)**: Inflates auxiliary side pontoons, increasing displaced volume by up to **85%** and lifting the hull higher over submerged rocks and strong opposing currents.
-
-## Sector Breakdown
-
-| Sector | Name | Distance | Par Time | Key Mechanics |
-| --- | --- | --- | --- | --- |
-| Level 1 | Rainy Roads | 500 m | 45 s | Road driving, shallow puddles, gentle slopes, cones & barriers |
-| Level 2 | Flooded Village | 650 m | 65 s | Deep flooded streets, floating crates/logs/barrels, water drag, energy cells |
-| Level 3 | Monsoon Survival | 800 m | 85 s | Strong opposing currents, floating pontoon platforms, moving hazards, submerged reef rocks |
-
-## Collectibles
-
-- **Energy Cells (Cyan)**: Restore `+38%` Hydro Surge energy and award `+100` points.
-- **Repair Kits (Green)**: Restore `+28%` vehicle condition and award `+120` points.
-- **Research Orbs (Gold)**: Award `+200` bonus points.
+## Core Mechanics
+1. **Dock & Rotate**: Park inside a screw-pump's glowing dock ring (`PUMP_DOCK_DIST`) and hold Rotate until the circular gauge completes one cycle.
+2. **Every 3rd Activation Reverses Flow**: Activations `#3, #6, #9...` automatically reverse all conveyors listed in that pump's `adjacentConveyors`. You can safely spin any pump (even without parcels waiting) to advance the 3-step counter and flip conveyors back in your favor!
+3. **Avoid Runoff & Drain Spills**: Amber dashed warning columns precede overflowing monsoon runoff surges in Stage 2. Move out of the spillway corridor before the surge hits, and prevent conveyor parcels from draining into runoff overflows.

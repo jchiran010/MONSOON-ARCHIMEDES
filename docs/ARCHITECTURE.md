@@ -1,13 +1,15 @@
-# Monsoon Archimedes — Technical Architecture
+# Architecture Overview (G0751)
 
-## Module Overview
+Monsoon Archimedes is structured as modular zero-dependency scripts under the shared `window.MA` namespace:
 
-- **`js/levels.js` (`MA.levels`)**: Defines the 3 levels (`RAINY ROADS`, `FLOODED VILLAGE`, `MONSOON SURVIVAL`), terrain control nodes, animated water zones (with wave amplitude, frequency, density, and `currentX`), static obstacles, floating obstacles, floating pontoon platforms, and collectibles.
-- **`js/physics.js` (`MA.physics`)**: Runs two fixed sub-steps per frame (`subDt = dt / 2`):
-  - **Suspension**: Dual wheel ray/penetration spring-damper against terrain and dynamic floating platforms.
-  - **Archimedes Buoyancy**: 5 hull keel stations compute submerged depth relative to the animated water wave surface, applying upward force and restoring torque.
-  - **Floating Bodies**: Floating crates, logs, barrels, and pontoon rafts independently simulate Archimedes buoyancy, wave tilt, and bidirectional load transfer with the rover.
-- **`js/renderer.js` (`MA.GameRenderer`)**: Renders parallax monsoon skies, storm lightning, backdrop village/coastal silhouettes, terrain layers, translucent wave overlays with current chevrons, the amphibious rover MK-IV (with inflating pontoons and spinning paddle-tread wheels), particles, and screen-space wind-driven rain.
-- **`js/audio.js` (`MA.audio`)**: Synthesizes rain noise, pentatonic background music, pitch-modulated engine hum, water churn, splashes, pickups, collisions, and victory/game-over stingers via Web Audio API.
-- **`js/ui.js` (`MA.UIManager`)**: Manages overlays (Main Menu, Level Select, Instructions, Pause, Level Complete, Game Over, Victory) and live HUD telemetry (Condition, Hydro Surge, Distance, Speed, Water Depth, Buoyancy %, Score, Timer).
-- **`js/main.js` (`MA.app`)**: Coordinates input state, `localStorage` best-score persistence, camera tracking, win/loss conditions, and the `requestAnimationFrame` loop.
+1. **`js/levels.js` (`MA.levels`)**: Defines `LOGICAL_WIDTH = 1280`, `LOGICAL_HEIGHT = 720`, and `LEVEL_CONFIGS` containing 2 single-screen stages (`id: 1` and `id: 2`), plus `buildRuntimeLevel(levelId)`.
+2. **`js/physics.js` (`MA.physics`)**: Pure state simulation functions:
+   - `createVehicle(startX, startY)`
+   - `stepVehicle(level, state, input, dt)` — Terrace clamping, ramp interpolation, pointer auto-navigation, pump docking, and rotary activation.
+   - `applyPumpActivation(state, pump)` — Increments `activationCount`, triggers conveyor reversals on multiples of 3, and lifts up to 2 waiting intake parcels.
+   - `stepParcels(level, state, dt)` — Spawns parcels from hillside feeders, transports along conveyors, interpolates helical lifting arcs, increments upper cistern fill counts, and increases `runoffOverflowPct` on drain spills.
+   - `stepRunoffZones(level, state, dt)` — Evaluates periodic runoff spillways and applies sprite AABB collision damage + knockback.
+   - `areAllCisternsFilled(state)` — Checks victory condition (`filled >= capacity` for all cisterns).
+3. **`js/renderer.js` (`MA.GameRenderer`)**: Scales the `1280×720` world cleanly into any canvas aspect ratio and converts pointer coordinates via `clientToLogical()`.
+4. **`js/audio.js` (`MA.audio`)**: Web Audio synthesizer producing rain ambience, rotary auger feedback, lift chimes, reversal alerts, cistern fill bells, and storm impacts.
+5. **`js/ui.js` (`MA.UIManager`) & `js/main.js` (`MA.MonsoonGameApp`)**: Coordinates HUD updates, banners, pause/complete/gameover/victory modals, instant `R` restart, and keyboard/mouse events.
