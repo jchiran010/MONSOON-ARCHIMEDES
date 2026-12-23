@@ -1,23 +1,17 @@
-/* js/physics.js — Vehicle suspension, Archimedes buoyancy, hydrodynamics & collisions */
+/* js/physics.js — Rotate-driven vehicle movement, screw-pump lifting, 3rd-activation conveyor reversals, and sprite collisions */
 (function (global) {
   'use strict';
 
   const MA = (global.MA = global.MA || {});
 
   const CONSTANTS = {
-    GRAVITY: 760,           // px/s^2
-    PX_PER_METER: 18,       // horizontal distance scale
-    WATER_PX_PER_METER: 40, // vertical water depth display scale
-    WHEEL_RADIUS: 15,
-    WHEEL_BASE_HALF: 37,
-    WHEEL_OFFSET_Y: 20,
-    HULL_HALF_LEN: 54,
-    MAX_SUB_DRAFT: 38,
-    BUOYANCY_FORCE_SCALE: 2050, // Fb = rho * g * displaced_volume
-    SPRING_K: 115,
-    SPRING_DAMP: 14,
-    INERTIA: 1400,
-    VEHICLE_MASS: 1.0
+    DRIVE_SPEED: 295,
+    RAMP_SPEED: 225,
+    SCREW_ROTATE_RATE: 1.18, // cycles per second while rotating
+    VEHICLE_HALF_W: 36,
+    VEHICLE_HEIGHT: 34,
+    PUMP_DOCK_DIST: 56,
+    PARCEL_RADIUS: 11
   };
 
   MA.CONSTANTS = CONSTANTS;
@@ -32,652 +26,459 @@
       y: startY,
       vx: 0,
       vy: 0,
-      angle: 0,
-      omega: 0,
+      facing: 1,
       wheelRotation: 0,
-      rearCompression: 0,
-      frontCompression: 0,
-      grounded: false,
-      inWater: false,
-      submergedRatio: 0,
-      buoyancyPct: 0,
-      waterDepthMeters: 0,
-      currentForceX: 0,
-      condition: 100,
-      energy: 100,
-      surgeActive: false,
+      screwAngle: 0,
+      spinRpm: 0,
+      onRampId: null,
+      terraceId: 't_lower',
+      dockedPumpId: null,
+      hullIntegrity: 100,
       invulnTimer: 0,
-      capsizeTimer: 0,
-      splashCooldown: 0,
-      wheelContacts: [false, false],
-      pontoonInflation: 0
+      pointerTarget: null // { x, y } optional click-to-move destination
     };
   }
 
   /**
-   * Samples interpolated terrain height from level terrain nodes.
+   * Computes whether vehicle is near a terrace stone ramp.
    */
-  function getTerrainY(level, x) {
-    const pts = level.terrain;
-    if (!pts || pts.length === 0) return 440;
-    if (x <= pts[0].x) return pts[0].y;
-    const last = pts[pts.length - 1];
-    if (x >= last.x) return last.y;
-
-    // Binary search for segment
-    let lo = 0;
-    let hi = pts.length - 1;
-    while (lo + 1 < hi) {
-      const mid = (lo + hi) >> 1;
-      if (pts[mid].x <= x) lo = mid;
-      else hi = mid;
-    }
-    const p0 = pts[lo];
-    const p1 = pts[hi];
-    const span = p1.x - p0.x || 1;
-    const t = clamp((x - p0.x) / span, 0, 1);
-    // Smoothstep blend for organic roads & basins
-    const s = t * t * (3 - 2 * t);
-    return p0.y + (p1.y - p0.y) * s;
-  }
-
-  function getTerrainNormal(level, x) {
-    const dx = 6;
-    const y1 = getTerrainY(level, x - dx);
-    const y2 = getTerrainY(level, x + dx);
-    const tx = dx * 2;
-    const ty = y2 - y1;
-    const len = Math.hypot(tx, ty) || 1;
-    // Normal pointing upward (negative y in canvas)
-    return {
-      nx: ty / len,
-      ny: -tx / len,
-      tx: tx / len,
-      ty: ty / len
-    };
-  }
-
-  /**
-   * Returns active water zone & animated wave surface Y at world X, or null if dry.
-   */
-  function getWaterSample(level, x, time) {
-    for (let i = 0; i < level.waterZones.length; i++) {
-      const z = level.waterZones[i];
-      if (x >= z.x1 && x <= z.x2) {
-        const amp = z.waveAmp || 4;
-        const freq = z.waveFreq || 0.022;
-        const speed = z.waveSpeed || 2.2;
-        // Edge taper so water enters puddles smoothly
-        const edgeDist = Math.min(x - z.x1, z.x2 - x);
-        const edgeFactor = clamp(edgeDist / 40, 0.15, 1);
-        const wave =
-          (Math.sin(x * freq + time * speed) * 0.68 +
-            Math.sin(x * freq * 1.9 - time * speed * 1.35) * 0.32) *
-          amp *
-          edgeFactor;
-
-        return {
-          zone: z,
-          surfaceY: z.baseY + wave,
-          currentX: z.currentX || 0,
-          density: z.density || 1.0
-        };
+  function findNearestRamp(level, x, y) {
+    for (let i = 0; i < level.ramps.length; i++) {
+      const r = level.ramps[i];
+      const minX = Math.min(r.x1, r.x2) - 24;
+      const maxX = Math.max(r.x1, r.x2) + 24;
+      const minY = Math.min(r.y1, r.y2) - 18;
+      const maxY = Math.max(r.y1, r.y2) + 18;
+      if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
+        return r;
       }
     }
     return null;
   }
 
-  /**
-   * Finds highest supporting surface at world X: terrain or floating pontoon platforms.
-   */
-  function getSupportingSurface(level, state, x, wheelY) {
-    const groundY = getTerrainY(level, x);
-    const norm = getTerrainNormal(level, x);
-    let best = {
-      y: groundY,
-      nx: norm.nx,
-      ny: norm.ny,
-      tx: norm.tx,
-      ty: norm.ty,
-      platform: null
-    };
-
-    const platforms = state.floatingPlatforms;
-    for (let i = 0; i < platforms.length; i++) {
-      const p = platforms[i];
-      const halfW = p.width * 0.5;
-      if (x >= p.x - halfW && x <= p.x + halfW) {
-        const localX = x - p.x;
-        const topY = p.y - p.height * 0.5 + localX * Math.sin(p.angle);
-        // Only support if wheel is near or above platform top (prevents snapping from far below)
-        if (topY < best.y && wheelY <= topY + 26) {
-          const cos = Math.cos(p.angle);
-          const sin = Math.sin(p.angle);
-          best = {
-            y: topY,
-            nx: sin,
-            ny: -cos,
-            tx: cos,
-            ty: sin,
-            platform: p
-          };
+  function findClosestTerrace(level, x, y) {
+    let best = level.terraces[0];
+    let bestDist = Infinity;
+    for (let i = 0; i < level.terraces.length; i++) {
+      const t = level.terraces[i];
+      if (x >= t.x1 - 20 && x <= t.x2 + 20) {
+        const d = Math.abs(y - t.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = t;
         }
       }
     }
-
     return best;
   }
 
-  function applyDamage(vehicle, amount, particles) {
-    if (vehicle.invulnTimer > 0 || amount <= 0) return;
-    vehicle.condition = clamp(vehicle.condition - amount, 0, 100);
-    vehicle.invulnTimer = 0.35;
-    if (MA.audio) MA.audio.playImpact(clamp(amount / 18, 0.2, 1));
-    if (particles) {
-      for (let i = 0; i < 10; i++) {
-        particles.push({
-          kind: 'spark',
-          x: vehicle.x + (Math.random() - 0.5) * 40,
-          y: vehicle.y + (Math.random() - 0.5) * 16,
-          vx: (Math.random() - 0.5) * 220,
-          vy: -60 - Math.random() * 140,
-          life: 0.45,
-          maxLife: 0.45,
-          size: 3 + Math.random() * 2
-        });
+  /**
+   * Helper exported for unit testing: triggers every-3rd-activation adjacent conveyor reversal.
+   */
+  function applyPumpActivation(state, pump) {
+    state.activationCount++;
+    pump.pulseTimer = 0.55;
+
+    let reversed = false;
+    const reversedIds = [];
+    if (state.activationCount % 3 === 0) {
+      reversed = true;
+      for (let i = 0; i < pump.adjacentConveyors.length; i++) {
+        const cid = pump.adjacentConveyors[i];
+        const conv = state.conveyors.find((c) => c.id === cid);
+        if (conv) {
+          conv.dir *= -1;
+          conv.flashTimer = 1.25;
+          reversedIds.push(cid);
+        }
+      }
+      state.reversalsTriggered++;
+      if (MA.audio) MA.audio.playReversal();
+    }
+
+    // Lift up to 2 waiting parcels in this pump's intake zone
+    let liftedNow = 0;
+    for (let i = 0; i < state.parcels.length; i++) {
+      const p = state.parcels[i];
+      if (
+        p.state === 'conveyor' &&
+        Math.abs(p.y - pump.intakeY) < 26 &&
+        p.x >= pump.intakeX1 &&
+        p.x <= pump.intakeX2
+      ) {
+        p.state = 'lifting';
+        p.conveyorId = null;
+        p.liftData = {
+          startX: p.x,
+          startY: p.y,
+          targetX: pump.dropX + (liftedNow * 14 - 7),
+          targetY: pump.dropY,
+          targetKind: pump.targetKind,
+          targetId: pump.targetId,
+          progress: 0
+        };
+        liftedNow++;
+        state.parcelsLifted++;
+        state.score += 75;
+        if (liftedNow >= 2) break;
       }
     }
+
+    if (MA.audio) {
+      MA.audio.playLift(liftedNow > 0);
+    }
+
+    return {
+      activationCount: state.activationCount,
+      reversed,
+      reversedIds,
+      liftedNow
+    };
   }
 
-  function spawnSplash(particles, x, y, count, intensity) {
-    if (!particles) return;
-    const n = Math.min(count, 16);
-    for (let i = 0; i < n; i++) {
-      particles.push({
-        kind: 'splash',
-        x: x + (Math.random() - 0.5) * 28,
-        y: y,
-        vx: (Math.random() - 0.5) * 140 * intensity,
-        vy: (-70 - Math.random() * 150) * intensity,
-        life: 0.5 + Math.random() * 0.25,
-        maxLife: 0.75,
-        size: 2.5 + Math.random() * 3
+  function spawnSplashParticles(state, x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * 20,
+        y: y + (Math.random() - 0.5) * 10,
+        vx: (Math.random() - 0.5) * 150,
+        vy: -50 - Math.random() * 120,
+        life: 0.45 + Math.random() * 0.2,
+        maxLife: 0.65,
+        size: 2.5 + Math.random() * 2.5,
+        color: color || '#7dd3fc'
       });
     }
   }
 
   /**
-   * Updates floating platforms & floating obstacles using Archimedes buoyancy.
+   * Updates overflowing monsoon runoff hazard cycles and checks sprite collision with vehicle.
    */
-  function stepFloatingBodies(level, state, dt) {
+  function stepRunoffZones(level, state, dt) {
+    const v = state.vehicle;
     const t = state.time;
 
-    // Floating pontoon platforms (Level 3, etc.)
-    for (let i = 0; i < state.floatingPlatforms.length; i++) {
-      const p = state.floatingPlatforms[i];
-      const water = getWaterSample(level, p.x, t);
-      if (water) {
-        const bottomY = p.y + p.height * 0.5;
-        const submerged = clamp(bottomY - water.surfaceY, 0, p.height);
-        const displacedRatio = submerged / p.height;
-        // Buoyancy vs weight (platform density ~ 0.42 so it floats high and dips under rover)
-        const weight = p.mass * CONSTANTS.GRAVITY;
-        const buoyantForce = (weight / 0.42) * displacedRatio * water.density;
-        const netFy = weight - buoyantForce - p.vy * 4.8 * p.mass;
-        p.vy += (netFy / p.mass) * dt;
-        p.y += p.vy * dt;
-
-        // Wave slope gentle pitch + spring back to level
-        const leftW = getWaterSample(level, p.x - p.width * 0.35, t);
-        const rightW = getWaterSample(level, p.x + p.width * 0.35, t);
-        let waveSlope = 0;
-        if (leftW && rightW) {
-          waveSlope = Math.atan2(rightW.surfaceY - leftW.surfaceY, p.width * 0.7);
-        }
-        p.omega += ((waveSlope - p.angle) * 14 - p.omega * 5.2) * dt;
-        p.angle = clamp(p.angle + p.omega * dt, -0.32, 0.32);
-
-        // Optional horizontal tether oscillation
-        if (p.driftAmp) {
-          p.x = p.homeX + Math.sin(t * (p.driftSpeed || 1.1) + (p.phase || 0)) * p.driftAmp;
+    for (let i = 0; i < state.runoffZones.length; i++) {
+      const r = state.runoffZones[i];
+      if (r.mode === 'staticPool') {
+        r.phaseState = 'active';
+        r.intensity = 1;
+      } else {
+        const cycle = r.idleDuration + r.warnDuration + r.activeDuration;
+        const phaseT = (t + r.cycleOffset) % cycle;
+        if (phaseT < r.idleDuration) {
+          r.phaseState = 'idle';
+          r.intensity = 0;
+        } else if (phaseT < r.idleDuration + r.warnDuration) {
+          r.phaseState = 'warning';
+          r.intensity = (phaseT - r.idleDuration) / r.warnDuration;
+        } else {
+          r.phaseState = 'active';
+          r.intensity = 1;
         }
       }
-    }
 
-    // Floating obstacles (crates, barrels, drifting logs, moving buoys)
-    for (let i = 0; i < state.floatingObstacles.length; i++) {
-      const o = state.floatingObstacles[i];
-      const water = getWaterSample(level, o.x, t);
-      if (water) {
-        const bottomY = o.y + o.height * 0.5;
-        const submerged = clamp(bottomY - water.surfaceY, 0, o.height);
-        const displacedRatio = submerged / o.height;
-        const density = o.density || 0.52;
-        const weight = o.mass * CONSTANTS.GRAVITY;
-        const buoyantForce = (weight / density) * displacedRatio * water.density;
-        const netFy = weight - buoyantForce - o.vy * 4.5 * o.mass;
-        o.vy += (netFy / o.mass) * dt;
-        o.y += o.vy * dt;
+      // Sprite collision between active overflowing monsoon runoff and vehicle
+      if (r.phaseState === 'active' && v.invulnTimer <= 0) {
+        const vLeft = v.x - CONSTANTS.VEHICLE_HALF_W * 0.78;
+        const vRight = v.x + CONSTANTS.VEHICLE_HALF_W * 0.78;
+        const vTop = v.y - CONSTANTS.VEHICLE_HEIGHT;
+        const vBottom = v.y;
 
-        if (o.patrolAmp) {
-          o.x = o.homeX + Math.sin(t * (o.patrolSpeed || 1.3) + (o.phase || 0)) * o.patrolAmp;
-          o.vx = Math.cos(t * (o.patrolSpeed || 1.3) + (o.phase || 0)) * o.patrolAmp * (o.patrolSpeed || 1.3);
-        } else {
-          // Gentle water bobbing near homeX, clamped inside its water zone
-          const restoreFx = (o.homeX - o.x) * 1.4;
-          o.vx += (restoreFx - o.vx * 2.6) * dt;
-          o.x = clamp(o.x + o.vx * dt, water.zone.x1 + o.width * 0.5, water.zone.x2 - o.width * 0.5);
+        const rLeft = r.x - r.width * 0.45;
+        const rRight = r.x + r.width * 0.45;
+
+        if (vRight > rLeft && vLeft < rRight && vBottom > r.yTop && vTop < r.yBottom) {
+          v.hullIntegrity = clamp(v.hullIntegrity - r.damage, 0, 100);
+          v.invulnTimer = 0.9;
+          v.pointerTarget = null;
+          // Knockback away from runoff chute
+          const pushDir = v.x < r.x ? -1 : 1;
+          v.x += pushDir * 36;
+          spawnSplashParticles(state, v.x, v.y - 16, '#fb923c', 12);
+          if (MA.audio) MA.audio.playImpact();
+          state.lastEvent = {
+            kind: 'runoffHit',
+            message: `Hit overflowing monsoon runoff! (-${r.damage}% integrity)`
+          };
         }
-
-        const waveTilt = Math.sin(o.x * 0.03 + t * 2.4) * 0.14;
-        o.omega += ((waveTilt - o.angle) * 8 - o.omega * 4) * dt;
-        o.angle = clamp(o.angle + o.omega * dt, -0.5, 0.5);
       }
     }
   }
 
   /**
-   * Main physics sub-step for the Archimedes MK-IV rover.
+   * Updates rotate-driven vehicle navigation along terraces/ramps and screw-pump rotation.
    */
   function stepVehicle(level, state, input, dt) {
+    const safeDt = clamp(dt || 0, 0, 0.05);
+    if (safeDt <= 0) return;
+    dt = safeDt;
+
     const v = state.vehicle;
-    const c = CONSTANTS;
-
     if (v.invulnTimer > 0) v.invulnTimer = Math.max(0, v.invulnTimer - dt);
-    if (v.splashCooldown > 0) v.splashCooldown = Math.max(0, v.splashCooldown - dt);
 
-    // Buoyancy Surge state
-    const wantsSurge = Boolean(input.surge) && v.energy > 1;
-    v.surgeActive = wantsSurge;
-    if (wantsSurge) {
-      v.energy = Math.max(0, v.energy - 24 * dt);
-      v.pontoonInflation = Math.min(1, v.pontoonInflation + 6 * dt);
-    } else {
-      // Slow passive trickle regeneration so player never gets permanently soft-locked
-      v.energy = Math.min(100, v.energy + 3.2 * dt);
-      v.pontoonInflation = Math.max(0, v.pontoonInflation - 4 * dt);
-    }
-
-    const cos = Math.cos(v.angle);
-    const sin = Math.sin(v.angle);
-
-    let fx = 0;
-    let fy = c.VEHICLE_MASS * c.GRAVITY;
-    let torque = 0;
-
-    // 1. Suspension & Wheel-Ground Forces (2 wheels)
-    const wheelOffsets = [-c.WHEEL_BASE_HALF, c.WHEEL_BASE_HALF];
-    const compressions = [0, 0];
-    let anyWheelGrounded = false;
-    let avgSlopeTx = cos;
-    let avgSlopeTy = sin;
-
-    for (let i = 0; i < 2; i++) {
-      const lx = wheelOffsets[i];
-      const ly = c.WHEEL_OFFSET_Y;
-      const wx = v.x + lx * cos - ly * sin;
-      const wy = v.y + lx * sin + ly * cos;
-
-      const surf = getSupportingSurface(level, state, wx, wy);
-      const wheelBottom = wy + c.WHEEL_RADIUS;
-      const penetration = wheelBottom - surf.y;
-
-      if (penetration > 0) {
-        anyWheelGrounded = true;
-        v.wheelContacts[i] = true;
-        compressions[i] = clamp(penetration, 0, 16);
-
-        // Velocity at wheel contact point
-        const rx = wx - v.x;
-        const ry = wy - v.y;
-        const pvx = v.vx - v.omega * ry;
-        const pvy = v.vy + v.omega * rx;
-        const vn = pvx * surf.nx + pvy * surf.ny;
-
-        const normalMag = clamp(
-          c.SPRING_K * Math.min(penetration, 18) - c.SPRING_DAMP * vn,
-          0,
-          1050
-        );
-        const fnx = surf.nx * normalMag;
-        const fny = surf.ny * normalMag;
-
-        fx += fnx;
-        fy += fny;
-        torque += (rx * fny - ry * fnx) * 0.55;
-
-        // Transfer downward load onto floating pontoon platform if resting on one
-        if (surf.platform) {
-          surf.platform.vy += (normalMag * 0.42 / surf.platform.mass) * dt;
+    // Keyboard movement cancels pointer click-to-move target
+    let moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    let moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+    if (moveX !== 0 || moveY !== 0) {
+      v.pointerTarget = null;
+    } else if (v.pointerTarget) {
+      const dx = v.pointerTarget.x - v.x;
+      const dy = v.pointerTarget.y - v.y;
+      if (Math.abs(dy) > 22) {
+        // Navigate to nearest ramp toward target terrace
+        let bestRamp = level.ramps[0];
+        let bestScore = Infinity;
+        for (let i = 0; i < level.ramps.length; i++) {
+          const r = level.ramps[i];
+          const midX = (r.x1 + r.x2) * 0.5;
+          const score = Math.abs(v.x - midX) + Math.abs(v.pointerTarget.x - midX) * 0.35;
+          if (score < bestScore) {
+            bestScore = score;
+            bestRamp = r;
+          }
         }
-
-        // Tangential traction & rolling resistance
-        const vt = pvx * surf.tx + pvy * surf.ty;
-        const waterHere = getWaterSample(level, wx, state.time);
-        const tractionMul = waterHere ? 0.65 : 1.0;
-
-        let driveAccel = 0;
-        if (input.right) driveAccel += 640 * tractionMul;
-        if (input.left) driveAccel -= 520 * tractionMul;
-
-        // Rolling damping + brake when holding opposite direction
-        const rollDamp = -vt * (input.left || input.right ? 1.15 : 2.3);
-        const fTan = driveAccel + rollDamp;
-        fx += surf.tx * fTan;
-        fy += surf.ty * fTan;
-
-        avgSlopeTx = surf.tx;
-        avgSlopeTy = surf.ty;
-
-        // Hard bottom-out impact damage
-        if (penetration > 22 && vn < -260) {
-          applyDamage(v, clamp((-vn - 240) * 0.04, 3, 18), state.particles);
+        const onRamp = findNearestRamp(level, v.x, v.y);
+        if (onRamp === bestRamp) {
+          moveY = dy > 0 ? 1 : -1;
+        } else {
+          const entryX = Math.abs(v.y - bestRamp.y1) < Math.abs(v.y - bestRamp.y2) ? bestRamp.x1 : bestRamp.x2;
+          moveX = entryX > v.x + 8 ? 1 : entryX < v.x - 8 ? -1 : 0;
         }
+      } else if (Math.abs(dx) > 10) {
+        moveX = dx > 0 ? 1 : -1;
       } else {
-        v.wheelContacts[i] = false;
+        v.pointerTarget = null;
       }
     }
 
-    v.rearCompression = compressions[0];
-    v.frontCompression = compressions[1];
-    v.grounded = anyWheelGrounded;
-
-    // 2. Archimedes Buoyancy & Hydrodynamic Drag across 5 Hull Stations
-    const stationOffsets = [-46, -23, 0, 23, 46];
-    let totalSubmerged = 0;
-    let maxDepthPx = 0;
-    let avgCurrentX = 0;
-    let waterSamples = 0;
-    let totalBuoyantForce = 0;
-
-    const surgeMultiplier = 1 + 0.85 * v.pontoonInflation;
-
-    for (let i = 0; i < stationOffsets.length; i++) {
-      const lx = stationOffsets[i];
-      const ly = 10; // hull waterline keel offset
-      const sx = v.x + lx * cos - ly * sin;
-      const sy = v.y + lx * sin + ly * cos;
-
-      const water = getWaterSample(level, sx, state.time);
-      if (water) {
-        waterSamples++;
-        avgCurrentX += water.currentX;
-        const groundAtStation = getTerrainY(level, sx);
-        const depthAtStation = Math.max(0, groundAtStation - water.surfaceY);
-        if (depthAtStation > maxDepthPx) maxDepthPx = depthAtStation;
-
-        const subPx = clamp(sy - water.surfaceY, 0, c.MAX_SUB_DRAFT);
-        if (subPx > 0) {
-          const subFrac = subPx / c.MAX_SUB_DRAFT;
-          totalSubmerged += subFrac;
-
-          // Archimedes principle: upward Fb = rho * g * displaced_volume
-          const fb =
-            (c.BUOYANCY_FORCE_SCALE / stationOffsets.length) *
-            subFrac *
-            water.density *
-            surgeMultiplier;
-
-          totalBuoyantForce += fb;
-          fy -= fb;
-
-          const rx = sx - v.x;
-          // Buoyancy acts vertically upward (0, -fb) at rx -> torque = rx * (-fb)
-          torque += rx * -fb * 1.15;
-        }
-      }
-    }
-
-    const prevInWater = v.inWater;
-    v.submergedRatio = clamp(totalSubmerged / stationOffsets.length, 0, 1);
-    v.inWater = v.submergedRatio > 0.04;
-    v.waterDepthMeters = maxDepthPx / c.WATER_PX_PER_METER;
-    v.buoyancyPct = Math.round(
-      clamp((totalBuoyantForce / (c.VEHICLE_MASS * c.GRAVITY)) * 100, 0, 160)
-    );
-    v.currentForceX = waterSamples > 0 ? avgCurrentX / waterSamples : 0;
-
-    // Splash sound & particles on water entry
-    if (!prevInWater && v.inWater && v.splashCooldown <= 0 && (v.vy > 70 || Math.abs(v.vx) > 90)) {
-      spawnSplash(state.particles, v.x, v.y + 12, 12, clamp(Math.abs(v.vy) / 220 + 0.5, 0.5, 1.4));
-      if (MA.audio) MA.audio.playSplash(clamp(Math.abs(v.vy) / 300, 0.3, 1));
-      v.splashCooldown = 0.25;
-    }
-
-    // Hydrodynamic drag & amphibious propeller propulsion
-    if (v.submergedRatio > 0.02) {
-      const relVx = v.vx - v.currentForceX;
-      // Water resistance increases strongly with submerged hull area
-      const dragX = -(relVx * 2.6 + relVx * Math.abs(relVx) * 0.0045) * v.submergedRatio;
-      const dragY = -(v.vy * 4.8) * v.submergedRatio;
-      fx += dragX;
-      fy += dragY;
-
-      // Angular water damping stabilizes bobbing
-      torque -= v.omega * 2900 * v.submergedRatio;
-
-      // Hydro-jet propulsion when submerged (slower than road, boosted by Surge)
-      const jetPower = (380 + 180 * v.pontoonInflation) * Math.min(1, v.submergedRatio * 2.5);
-      if (input.right) fx += jetPower;
-      if (input.left) fx -= jetPower * 0.78;
-
-      // Continuous wake splashes while moving fast in water
-      if (Math.abs(relVx) > 85 && Math.random() < 0.35) {
-        spawnSplash(state.particles, v.x - Math.sign(v.vx) * 42, v.y + 8, 2, 0.55);
-      }
-    }
-
-    // 3. Player Pitch / Balance Control + Gentle Gyro Stabilizer
-    const pitchInput = (input.tiltDown ? 1 : 0) - (input.tiltUp ? 1 : 0);
-    const pitchPower = anyWheelGrounded ? 2200 : 3400;
-    torque += pitchInput * pitchPower;
-
-    // Stabilizing spring keeps amphibious rover balanced while leaving skill-based pitch control
-    const targetAngle = anyWheelGrounded ? Math.atan2(avgSlopeTy, avgSlopeTx) : 0;
-    const angleErr = clamp(targetAngle - v.angle, -1.2, 1.2);
-    if (pitchInput === 0) {
-      torque += angleErr * (v.inWater ? 2400 : 1500);
-    } else if (Math.abs(v.angle) > 0.75) {
-      torque += angleErr * 1600;
-    }
-
-    // Air / general angular damping
-    torque -= v.omega * (anyWheelGrounded ? 2200 : 1450);
-
-    // 4. Integrate Velocities & Position
-    v.vx = clamp(v.vx + (fx / c.VEHICLE_MASS) * dt, -560, 560);
-    v.vy = clamp(v.vy + (fy / c.VEHICLE_MASS) * dt, -560, 560);
-    v.omega = clamp(v.omega + (torque / c.INERTIA) * dt, -4.5, 4.5);
-
-    v.x += v.vx * dt;
-    v.y += v.vy * dt;
-    v.angle += v.omega * dt;
-
-    // Normalize angle to [-PI, PI]
-    while (v.angle > Math.PI) v.angle -= Math.PI * 2;
-    while (v.angle < -Math.PI) v.angle += Math.PI * 2;
-
-    // Clamp world horizontal boundaries
-    if (v.x < 80) {
-      v.x = 80;
-      v.vx = Math.max(0, v.vx);
-    }
-
-    // Wheel rotation animation
-    const speedAlongHeading = v.vx * cos + v.vy * sin;
-    v.wheelRotation += (speedAlongHeading / c.WHEEL_RADIUS) * dt;
-
-    // 5. Hull / Roof Collision Check against terrain (prevents clipping on hills or capsizing)
-    const hullCheckPoints = [
-      { lx: -48, ly: -16, isRoof: true },
-      { lx: 0, ly: -22, isRoof: true },
-      { lx: 48, ly: -16, isRoof: true },
-      { lx: -48, ly: 14, isRoof: false },
-      { lx: 48, ly: 14, isRoof: false }
-    ];
-    for (let i = 0; i < hullCheckPoints.length; i++) {
-      const pt = hullCheckPoints[i];
-      const px = v.x + pt.lx * cos - pt.ly * sin;
-      const py = v.y + pt.lx * sin + pt.ly * cos;
-      const gy = getTerrainY(level, px);
-      if (py > gy) {
-        const pen = py - gy;
-        v.y -= pen * 0.85;
-        if (v.vy > 0) v.vy *= -0.25;
-        if (pt.isRoof && Math.abs(v.angle) > 1.75) {
-          applyDamage(v, 14 * dt * 2.2, state.particles);
-        }
-      }
-    }
-
-    // Capsize timer (if upside down for too long)
-    if (Math.abs(v.angle) > 2.15) {
-      v.capsizeTimer += dt;
-      applyDamage(v, (v.inWater ? 14 : 9) * dt, null);
+    // Check ramp traversal vs terrace ledge driving
+    const nearRamp = findNearestRamp(level, v.x, v.y);
+    if (nearRamp && (moveY !== 0 || (v.onRampId === nearRamp.id && moveX === 0))) {
+      // Ramp interpolation parameter s in [0, 1] from (x1, y1) to (x2, y2)
+      const rdx = nearRamp.x2 - nearRamp.x1;
+      const rdy = nearRamp.y2 - nearRamp.y1;
+      const len = Math.hypot(rdx, rdy) || 1;
+      let s = ((v.x - nearRamp.x1) * rdx + (v.y - nearRamp.y1) * rdy) / (len * len);
+      // moveY < 0 means climb toward higher terrace (smaller y)
+      const climbSign = moveY === 0 ? 0 : rdy < 0 ? -moveY : moveY;
+      s = clamp(s + (climbSign * CONSTANTS.RAMP_SPEED * dt) / len, 0, 1);
+      v.x = nearRamp.x1 + rdx * s;
+      v.y = nearRamp.y1 + rdy * s;
+      v.vx = climbSign * (rdx / len) * CONSTANTS.RAMP_SPEED;
+      v.vy = climbSign * (rdy / len) * CONSTANTS.RAMP_SPEED;
+      v.onRampId = nearRamp.id;
     } else {
-      v.capsizeTimer = Math.max(0, v.capsizeTimer - dt * 2);
+      v.onRampId = null;
+      const terrace = findClosestTerrace(level, v.x, v.y);
+      v.terraceId = terrace.id;
+      v.y += (terrace.y - v.y) * Math.min(1, dt * 16);
+      v.vx = moveX * CONSTANTS.DRIVE_SPEED;
+      v.vy = 0;
+      v.x = clamp(
+        v.x + v.vx * dt,
+        terrace.x1 + CONSTANTS.VEHICLE_HALF_W,
+        terrace.x2 - CONSTANTS.VEHICLE_HALF_W
+      );
     }
 
-    // 6. Collisions with Floating Obstacles (Archimedes displacement & ride-over)
-    for (let i = 0; i < state.floatingObstacles.length; i++) {
-      const o = state.floatingObstacles[i];
-      if (o.hitCooldown > 0) o.hitCooldown = Math.max(0, o.hitCooldown - dt);
+    if (moveX !== 0) v.facing = moveX > 0 ? 1 : -1;
+    v.wheelRotation += ((v.vx || v.vy) * dt) / 14;
 
-      const dx = v.x - o.x;
-      const dy = v.y - o.y;
-      const hitW = 48 + o.width * 0.42;
-      const hitH = 22 + o.height * 0.42;
-      if (Math.abs(dx) < hitW && Math.abs(dy) < hitH) {
-        const overlapY = hitH - Math.abs(dy);
-        const relVx = Math.abs(v.vx - o.vx);
-
-        // Rover's weight pushes the floating crate/log deeper into the water while riding over it
-        o.vy = Math.min(110, o.vy + 180 * dt);
-        o.y += 0.45;
-        v.y -= Math.min(overlapY * 0.2, 3);
-        v.vy = Math.min(v.vy, 15);
-        v.vx *= 0.992;
-
-        // Subtle pitch wave nudge on contact
-        const nudge = (dx < 0 ? -1 : 1) * 1.2 * dt;
-        v.omega = clamp(v.omega + nudge, -1.5, 1.5);
-
-        if (relVx > 115 && (!o.hitCooldown || o.hitCooldown <= 0)) {
-          o.hitCooldown = 0.75;
-          v.vx *= 0.78;
-          applyDamage(v, clamp((relVx - 95) * 0.045, 4, 11), state.particles);
-        }
+    // Dock check against nearest Screw-Pump Node
+    let dockedPump = null;
+    let bestPumpDist = CONSTANTS.PUMP_DOCK_DIST;
+    for (let i = 0; i < state.pumps.length; i++) {
+      const p = state.pumps[i];
+      const d = Math.hypot(v.x - p.x, v.y - p.y);
+      if (d < bestPumpDist) {
+        bestPumpDist = d;
+        dockedPump = p;
       }
+      if (p.pulseTimer > 0) p.pulseTimer = Math.max(0, p.pulseTimer - dt);
     }
+    v.dockedPumpId = dockedPump ? dockedPump.id : null;
 
-    // 7. Collisions with Static Obstacles (cones, branches, barriers, rocks, submerged reefs)
-    for (let i = 0; i < state.staticObstacles.length; i++) {
-      const s = state.staticObstacles[i];
-      if (s.knocked) {
-        s.x += s.vx * dt;
-        s.y += s.vy * dt;
-        s.vy += c.GRAVITY * dt;
-        s.angle += s.omega * dt;
-        continue;
-      }
+    // Rotate-driven Archimedes screw-pump action
+    const rotateDir = input.rotateCCW ? -1 : input.rotate || input.rotateCW ? 1 : 0;
+    const isRotating = rotateDir !== 0;
 
-      const vLeft = v.x - 46;
-      const vRight = v.x + 46;
-      const vTop = v.y - 22;
-      const vBottom = v.y + 28;
+    if (isRotating) {
+      v.spinRpm = Math.round(72 * CONSTANTS.SCREW_ROTATE_RATE);
+      v.screwAngle += rotateDir * Math.PI * 2 * CONSTANTS.SCREW_ROTATE_RATE * dt;
 
-      const sLeft = s.x - s.width * 0.45;
-      const sRight = s.x + s.width * 0.45;
-      const sTop = s.y - s.height * 0.5;
-      const sBottom = s.y + s.height * 0.5;
-
-      if (vRight > sLeft && vLeft < sRight && vBottom > sTop && vTop < sBottom) {
-        const impactSpeed = Math.hypot(v.vx, v.vy);
-
-        if (s.kind === 'cone' || s.kind === 'branch' || s.kind === 'barrier') {
-          // Knockable road hazard: slows vehicle, applies moderate damage, tumbles away
-          s.knocked = true;
-          s.vx = Math.max(140, Math.abs(v.vx) * 0.85) * (v.vx >= 0 ? 1 : -1);
-          s.vy = -210;
-          s.omega = (v.vx >= 0 ? 1 : -1) * 7;
-          s.angle = 0;
-          v.vx *= 0.62;
-          v.vy = Math.min(v.vy, -45);
-          if (impactSpeed > 75) {
-            applyDamage(v, clamp(impactSpeed * 0.038, 4, 12), state.particles);
-          }
-        } else {
-          // Solid rock or submerged reef
-          const overlapX = Math.min(vRight - sLeft, sRight - vLeft);
-          const overlapY = vBottom - sTop;
-          const climbLimit = s.kind === 'submergedRock' ? 22 : 40;
-
-          if (overlapY <= climbLimit || overlapY < overlapX) {
-            // Ride up over top of rock / reef
-            v.y -= Math.min(overlapY, 14);
-            v.vy = Math.min(v.vy, -85);
-            v.vx *= 0.90;
-            if (impactSpeed > 140) {
-              applyDamage(v, 5, state.particles);
-            }
-          } else {
-            const dir = v.x < s.x ? -1 : 1;
-            v.x += dir * overlapX;
-            v.vx = -v.vx * 0.28 + dir * 35;
-            v.vy = Math.min(v.vy, -110);
-            v.omega += dir * 0.65;
-            if (impactSpeed > 85) {
-              applyDamage(v, clamp((impactSpeed - 65) * 0.055, 5, 16), state.particles);
-            }
+      if (dockedPump) {
+        dockedPump.screwAngle += rotateDir * Math.PI * 2 * CONSTANTS.SCREW_ROTATE_RATE * dt;
+        dockedPump.rotationProgress += CONSTANTS.SCREW_ROTATE_RATE * dt;
+        if (dockedPump.rotationProgress >= 1) {
+          dockedPump.rotationProgress -= 1;
+          const res = applyPumpActivation(state, dockedPump);
+          spawnSplashParticles(state, dockedPump.x, dockedPump.y - 34, '#38bdf8', 8);
+          if (res.reversed) {
+            state.lastEvent = {
+              kind: 'reversal',
+              message: `Activation #${res.activationCount}: Adjacent conveyors reversed direction!`
+            };
+          } else if (res.liftedNow > 0) {
+            state.lastEvent = {
+              kind: 'lift',
+              message: `Lifted ${res.liftedNow} water parcel(s)! (${res.activationCount % 3}/3 to reversal)`
+            };
           }
         }
       }
+    } else {
+      // Driving slowly rotates vehicle's rotary drive shaft for visual feedback
+      v.spinRpm = Math.round(Math.abs(v.vx) * 0.14);
+      v.screwAngle += (v.vx * dt) / 28;
+      if (dockedPump) {
+        dockedPump.rotationProgress = Math.max(0, dockedPump.rotationProgress - 0.35 * dt);
+      }
     }
 
-    // 8. Collectibles pickup
-    for (let i = 0; i < state.collectibles.length; i++) {
-      const item = state.collectibles[i];
-      if (item.collected) continue;
-      const dist = Math.hypot(v.x - item.x, v.y - item.y);
-      if (dist < 56) {
-        item.collected = true;
-        if (item.kind === 'energy') {
-          v.energy = Math.min(100, v.energy + 38);
-          state.score += 100;
-          state.collectedCount++;
-        } else if (item.kind === 'repair') {
-          v.condition = Math.min(100, v.condition + 28);
-          state.score += 120;
-          state.collectedCount++;
-        } else {
-          // Archimedes Research Orb
-          state.score += 200;
-          state.collectedCount++;
-        }
-
-        if (MA.audio) MA.audio.playCollect(item.kind);
-        for (let k = 0; k < 10; k++) {
-          state.particles.push({
-            kind: item.kind,
-            x: item.x,
-            y: item.y,
-            vx: (Math.random() - 0.5) * 180,
-            vy: -40 - Math.random() * 140,
-            life: 0.55,
-            maxLife: 0.55,
-            size: 3.5
-          });
-        }
+    // Decay conveyor flash timers
+    for (let i = 0; i < state.conveyors.length; i++) {
+      if (state.conveyors[i].flashTimer > 0) {
+        state.conveyors[i].flashTimer = Math.max(0, state.conveyors[i].flashTimer - dt);
       }
     }
   }
 
+  /**
+   * Updates parcel spawning, conveyor transport, screw-pump lifts, cistern fills, and overflow runoff.
+   */
+  function stepParcels(level, state, dt) {
+    const safeDt = clamp(dt || 0, 0, 0.05);
+    if (safeDt <= 0) return;
+    dt = safeDt;
+
+    // 1. Spawn water parcels from hillside feeders
+    state.spawnTimer += dt;
+    if (
+      state.spawnTimer >= level.parcelSpawnInterval &&
+      state.parcels.length < level.maxActiveParcels
+    ) {
+      state.spawnTimer = 0;
+      const feeder = level.feeders[0];
+      let targetConvId = feeder.conveyorId;
+      if (feeder.alternateConveyors && feeder.alternateConveyors.length > 0) {
+        targetConvId =
+          feeder.alternateConveyors[state.feederIndex % feeder.alternateConveyors.length];
+        state.feederIndex++;
+      }
+      const conv = state.conveyors.find((c) => c.id === targetConvId);
+      if (conv) {
+        const spawnX =
+          conv.id === 'c2_l1'
+            ? conv.x2 - 30
+            : conv.id === 'c2_r1'
+            ? conv.x1 + 30
+            : feeder.x;
+        state.parcels.push({
+          id: ++state.nextParcelId,
+          x: spawnX,
+          y: conv.y,
+          vx: 0,
+          vy: 0,
+          state: 'conveyor',
+          conveyorId: conv.id,
+          liftData: null
+        });
+      }
+    }
+
+    // 2. Move parcels along conveyors or lifting helices
+    for (let i = state.parcels.length - 1; i >= 0; i--) {
+      const p = state.parcels[i];
+
+      if (p.state === 'lifting' && p.liftData) {
+        const ld = p.liftData;
+        ld.progress = Math.min(1, ld.progress + dt * 1.6);
+        const s = ld.progress;
+        // Helical visual wiggle as parcel ascends the Archimedes screw
+        const spiralOffset = Math.sin(s * Math.PI * 6) * 8 * (1 - s);
+        p.x = ld.startX + (ld.targetX - ld.startX) * s + spiralOffset;
+        p.y = ld.startY + (ld.targetY - ld.startY) * s;
+
+        if (ld.progress >= 1) {
+          if (ld.targetKind === 'cistern') {
+            const cistern = state.cisterns.find((c) => c.id === ld.targetId);
+            if (cistern && cistern.filled < cistern.capacity) {
+              cistern.filled++;
+              state.score += 250;
+              spawnSplashParticles(state, cistern.x, cistern.y - 10, '#2dd4bf', 14);
+              if (MA.audio) MA.audio.playCisternFill();
+            }
+            state.parcels.splice(i, 1);
+          } else {
+            p.state = 'conveyor';
+            p.conveyorId = ld.targetId;
+            p.liftData = null;
+          }
+        }
+        continue;
+      }
+
+      if (p.state === 'conveyor') {
+        const conv = state.conveyors.find((c) => c.id === p.conveyorId);
+        if (!conv) {
+          state.parcels.splice(i, 1);
+          continue;
+        }
+        p.y = conv.y;
+        p.x += conv.dir * conv.speed * dt;
+
+        // Check bounds at left/right caps of conveyor
+        if (p.x <= conv.x1) {
+          p.x = conv.x1;
+          if (conv.leftCap === 'drain') {
+            // Spilled into overflowing monsoon drain
+            state.runoffOverflowPct = clamp(
+              state.runoffOverflowPct + level.overflowRisePerSpill,
+              0,
+              100
+            );
+            spawnSplashParticles(state, p.x, p.y, '#38bdf8', 8);
+            state.parcels.splice(i, 1);
+          }
+        } else if (p.x >= conv.x2) {
+          p.x = conv.x2;
+          if (conv.rightCap === 'drain') {
+            state.runoffOverflowPct = clamp(
+              state.runoffOverflowPct + level.overflowRisePerSpill,
+              0,
+              100
+            );
+            spawnSplashParticles(state, p.x, p.y, '#38bdf8', 8);
+            state.parcels.splice(i, 1);
+          }
+        }
+      }
+    }
+
+    // 3. Basin overflow pressure if unpumped parcels build up; gentle passive drain when clear
+    const waitingCount = state.parcels.filter((p) => p.state === 'conveyor').length;
+    if (waitingCount >= level.maxActiveParcels - 1) {
+      state.runoffOverflowPct = clamp(state.runoffOverflowPct + 2.4 * dt, 0, 100);
+    } else if (level.overflowPassiveDrain > 0) {
+      state.runoffOverflowPct = clamp(
+        state.runoffOverflowPct - level.overflowPassiveDrain * dt,
+        0,
+        100
+      );
+    }
+  }
+
+  function areAllCisternsFilled(state) {
+    return state.cisterns.every((c) => c.filled >= c.capacity);
+  }
+
   MA.physics = {
     createVehicle,
-    getTerrainY,
-    getTerrainNormal,
-    getWaterSample,
-    stepFloatingBodies,
-    stepVehicle
+    applyPumpActivation,
+    stepRunoffZones,
+    stepVehicle,
+    stepParcels,
+    areAllCisternsFilled
   };
 })(window);

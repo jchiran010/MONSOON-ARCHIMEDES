@@ -1,8 +1,23 @@
-/* js/renderer.js — Atmospheric Canvas 2D renderer for Monsoon Archimedes */
+/* js/renderer.js — Single-screen 2D Canvas renderer for G0751: Monsoon Archimedes */
 (function (global) {
   'use strict';
 
   const MA = (global.MA = global.MA || {});
+
+  function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
 
   class GameRenderer {
     constructor(canvas) {
@@ -10,698 +25,713 @@
       this.ctx = canvas.getContext('2d');
       this.width = 1280;
       this.height = 720;
-      this.dpr = 1;
       this.rainDrops = [];
-      this.lightningFlash = 0;
-      this.nextLightningAt = 6;
+      this.lightningAlpha = 0;
+      this.nextLightningIn = 7;
+
       this._initRain();
+      this.resize();
     }
 
     _initRain() {
       this.rainDrops = [];
-      for (let i = 0; i < 190; i++) {
+      for (let i = 0; i < 150; i++) {
         this.rainDrops.push({
-          x: Math.random(),
-          y: Math.random(),
-          len: 14 + Math.random() * 22,
-          speed: 0.85 + Math.random() * 0.65,
-          layer: i % 3
+          x: Math.random() * 1280,
+          y: Math.random() * 720,
+          len: 12 + Math.random() * 16,
+          speed: 440 + Math.random() * 240,
+          alpha: 0.16 + Math.random() * 0.28
         });
       }
     }
 
     resize() {
-      this.dpr = Math.min(global.devicePixelRatio || 1, 2);
-      this.width = global.innerWidth || 1280;
-      this.height = global.innerHeight || 720;
-      this.canvas.width = Math.floor(this.width * this.dpr);
-      this.canvas.height = Math.floor(this.height * this.dpr);
-      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      if (!this.canvas) return;
+      const dpr = Math.min(global.devicePixelRatio || 1, 2);
+      const rect = this.canvas.getBoundingClientRect();
+      this.width = Math.max(320, Math.round(rect.width || 1280));
+      this.height = Math.max(240, Math.round(rect.height || 720));
+      this.canvas.width = Math.round(this.width * dpr);
+      this.canvas.height = Math.round(this.height * dpr);
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
-    render(level, state, dt) {
+    /**
+     * Converts client pixel coordinates to 1280x720 logical game coordinates.
+     */
+    getLogicalTransform() {
+      const LW = MA.levels ? MA.levels.LOGICAL_WIDTH : 1280;
+      const LH = MA.levels ? MA.levels.LOGICAL_HEIGHT : 720;
+      const scale = Math.min(this.width / LW, this.height / LH);
+      const offsetX = (this.width - LW * scale) * 0.5;
+      const offsetY = (this.height - LH * scale) * 0.5;
+      return { LW, LH, scale, offsetX, offsetY };
+    }
+
+    clientToLogical(clientX, clientY) {
+      const rect = this.canvas.getBoundingClientRect();
+      const px = clientX - rect.left;
+      const py = clientY - rect.top;
+      const { LW, LH, scale, offsetX, offsetY } = this.getLogicalTransform();
+      return {
+        x: Math.max(0, Math.min(LW, (px - offsetX) / scale)),
+        y: Math.max(0, Math.min(LH, (py - offsetY) / scale))
+      };
+    }
+
+    updateEffects(level, dt) {
+      const safeDt = Math.min(dt || 0, 0.05);
+      const intensity = level ? level.rainIntensity : 0.7;
+
+      for (let i = 0; i < this.rainDrops.length; i++) {
+        const r = this.rainDrops[i];
+        r.y += r.speed * intensity * safeDt;
+        r.x -= r.speed * 0.14 * intensity * safeDt;
+        if (r.y > 720) {
+          r.y = -20;
+          r.x = Math.random() * 1400;
+        }
+        if (r.x < -40) r.x += 1340;
+      }
+
+      if (level && level.lightning) {
+        this.nextLightningIn -= safeDt;
+        if (this.nextLightningIn <= 0) {
+          this.lightningAlpha = 0.28;
+          this.nextLightningIn = 5.5 + Math.random() * 8;
+        }
+      }
+      if (this.lightningAlpha > 0) {
+        this.lightningAlpha = Math.max(0, this.lightningAlpha - safeDt * 1.15);
+      }
+    }
+
+    render(level, state) {
       const ctx = this.ctx;
-      const w = this.width;
-      const h = this.height;
-      const pal = level.palette;
-      const t = state.time;
+      const { LW, LH, scale, offsetX, offsetY } = this.getLogicalTransform();
 
-      // Update storm lightning flash for Level 3
-      if (level.lightning) {
-        if (t > this.nextLightningAt) {
-          this.lightningFlash = 0.42;
-          this.nextLightningAt = t + 5 + Math.random() * 7;
-        }
-        this.lightningFlash = Math.max(0, this.lightningFlash - dt * 1.8);
-      } else {
-        this.lightningFlash = 0;
+      ctx.save();
+      ctx.fillStyle = '#08131c';
+      ctx.fillRect(0, 0, this.width, this.height);
+
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(scale, scale);
+
+      ctx.beginPath();
+      ctx.rect(0, 0, LW, LH);
+      ctx.clip();
+
+      this._drawHillsideBackdrop(ctx, level, state, LW, LH);
+
+      if (level && state) {
+        this._drawTerracesAndRamps(ctx, level);
+        this._drawFeeders(ctx, level, state);
+        this._drawCisterns(ctx, state);
+        this._drawConveyors(ctx, state);
+        this._drawPumps(ctx, state);
+        this._drawParcels(ctx, state);
+        this._drawRunoffZones(ctx, state);
+        this._drawVehicle(ctx, state);
+        this._drawParticles(ctx, state);
       }
 
-      // 1. Sky Gradient
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
-      skyGrad.addColorStop(0, pal.skyTop);
-      skyGrad.addColorStop(1, pal.skyBottom);
+      this._drawRainAndFlash(ctx, level, LW, LH);
+      ctx.restore();
+    }
+
+    _drawHillsideBackdrop(ctx, level, state, LW, LH) {
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, LH);
+      skyGrad.addColorStop(0, '#0a1926');
+      skyGrad.addColorStop(0.55, '#132a3c');
+      skyGrad.addColorStop(1, '#10242c');
       ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillRect(0, 0, LW, LH);
 
-      if (this.lightningFlash > 0.01) {
-        ctx.fillStyle = `rgba(186, 230, 253, ${this.lightningFlash * 0.35})`;
-        ctx.fillRect(0, 0, w, h);
-      }
+      // Distant monsoon mountain ridge
+      ctx.fillStyle = '#0e2230';
+      ctx.beginPath();
+      ctx.moveTo(0, 320);
+      ctx.lineTo(190, 210);
+      ctx.lineTo(420, 275);
+      ctx.lineTo(690, 175);
+      ctx.lineTo(960, 255);
+      ctx.lineTo(1280, 195);
+      ctx.lineTo(1280, LH);
+      ctx.lineTo(0, LH);
+      ctx.closePath();
+      ctx.fill();
 
-      // 2. Parallax Mountains & Monsoon Clouds
-      const camX = state.camera.x;
-      const camY = state.camera.y;
-      this._drawClouds(ctx, w, h, camX, t);
-      this._drawMountainLayer(ctx, w, h, camX * 0.14, h * 0.56, 85, 0.0032, pal.mountainFar);
-      this._drawMountainLayer(ctx, w, h, camX * 0.32, h * 0.65, 65, 0.0052, pal.mountainNear);
+      // Closer lush hillside terrace silhouette
+      ctx.fillStyle = '#132f34';
+      ctx.beginPath();
+      ctx.moveTo(0, 420);
+      ctx.lineTo(260, 315);
+      ctx.lineTo(540, 365);
+      ctx.lineTo(860, 295);
+      ctx.lineTo(1160, 345);
+      ctx.lineTo(1280, 310);
+      ctx.lineTo(1280, LH);
+      ctx.lineTo(0, LH);
+      ctx.closePath();
+      ctx.fill();
 
-      // Theme-specific distant silhouettes (village huts, coastal trees, storm cliffs)
-      this._drawBackdropProps(ctx, level, w, h, camX);
-
-      // World transform
-      ctx.save();
-      ctx.translate(-camX, -camY);
-
-      // 3. Draw Water Back-Fill (behind vehicle/obstacles? Wait: draw deep water behind, surface sheen in front!)
-      this._drawWaterZones(ctx, level, camX, w, t, false);
-
-      // 4. Draw Terrain & Road Surface
-      this._drawTerrain(ctx, level, camX, w, h);
-
-      // 5. Draw Destination Shelter / Lighthouse Archway
-      this._drawFinishArch(ctx, level, t);
-
-      // 6. Draw Static Obstacles
-      this._drawStaticObstacles(ctx, state.staticObstacles || level.staticObstacles, camX, w);
-
-      // 7. Draw Floating Pontoon Platforms & Floating Obstacles
-      this._drawFloatingPlatforms(ctx, state, camX, w);
-      this._drawFloatingObstacles(ctx, state, camX, w);
-
-      // 8. Draw Collectibles
-      this._drawCollectibles(ctx, state, camX, w, t);
-
-      // 9. Draw Amphibious Rover MK-IV
-      this._drawVehicle(ctx, state.vehicle, t);
-
-      // 10. Draw Water Surface Translucent Wave & Current Chevrons over submerged hull
-      this._drawWaterZones(ctx, level, camX, w, t, true);
-
-      // 11. Draw Particles (splashes, sparks, pickup bursts)
-      this._drawParticles(ctx, state.particles);
-
-      ctx.restore();
-
-      // 12. Screen-space Rain Streaks
-      this._drawRain(ctx, w, h, level.rainIntensity, dt, state.paused);
-    }
-
-    _drawClouds(ctx, w, h, camX, t) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(148, 179, 198, 0.10)';
+      // Storm clouds
+      const t = state ? state.time : 0;
+      ctx.fillStyle = 'rgba(20, 42, 60, 0.72)';
       for (let i = 0; i < 6; i++) {
-        const cx = ((i * 340 - camX * 0.06 - t * 14) % (w + 420) + (w + 420)) % (w + 420) - 210;
-        const cy = 65 + (i % 3) * 44;
+        const cx = ((i * 250 + t * 14) % 1460) - 90;
+        const cy = 54 + (i % 2) * 26;
         ctx.beginPath();
-        ctx.ellipse(cx, cy, 140, 34, 0, 0, Math.PI * 2);
-        ctx.ellipse(cx + 60, cy - 12, 95, 28, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, cy, 130, 30, 0, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
-    }
 
-    _drawMountainLayer(ctx, w, h, offset, baseH, amp, freq, color) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(0, h);
-      for (let sx = 0; sx <= w + 40; sx += 40) {
-        const wx = sx + offset;
-        const y =
-          baseH -
-          Math.abs(Math.sin(wx * freq) * amp) -
-          Math.cos(wx * freq * 2.1) * (amp * 0.32);
-        ctx.lineTo(sx, y);
-      }
-      ctx.lineTo(w, h);
-      ctx.closePath();
-      ctx.fill();
-    }
+      // Overflow drain pool at bottom floor
+      const floodPct = state ? state.runoffOverflowPct : 0;
+      const poolHeight = 32 + (floodPct / 100) * 58;
+      const poolY = LH - poolHeight;
+      const waterGrad = ctx.createLinearGradient(0, poolY, 0, LH);
+      waterGrad.addColorStop(0, floodPct > 70 ? 'rgba(245, 158, 11, 0.36)' : 'rgba(14, 116, 144, 0.38)');
+      waterGrad.addColorStop(1, 'rgba(8, 47, 73, 0.75)');
+      ctx.fillStyle = waterGrad;
+      ctx.fillRect(0, poolY, LW, poolHeight);
 
-    _drawBackdropProps(ctx, level, w, h, camX) {
-      ctx.save();
-      const parallax = camX * 0.48;
-      const step = 280;
-      const startIdx = Math.floor(parallax / step) - 1;
-      const endIdx = startIdx + Math.ceil(w / step) + 3;
-
-      for (let i = startIdx; i <= endIdx; i++) {
-        const sx = i * step - parallax;
-        const baseY = h * 0.72;
-        if (level.backdropTheme === 'village') {
-          // Half-submerged stilt village huts
-          ctx.fillStyle = 'rgba(16, 36, 46, 0.72)';
-          ctx.fillRect(sx + 20, baseY - 52, 74, 52);
-          ctx.beginPath();
-          ctx.moveTo(sx + 10, baseY - 50);
-          ctx.lineTo(sx + 57, baseY - 84);
-          ctx.lineTo(sx + 104, baseY - 50);
-          ctx.closePath();
-          ctx.fill();
-          // Warm lantern window
-          ctx.fillStyle = 'rgba(253, 224, 71, 0.45)';
-          ctx.fillRect(sx + 48, baseY - 36, 16, 14);
-        } else if (level.backdropTheme === 'coastal') {
-          // Monsoon palms / roadside trees
-          ctx.fillStyle = 'rgba(18, 52, 46, 0.65)';
-          ctx.fillRect(sx + 54, baseY - 66, 8, 66);
-          ctx.beginPath();
-          ctx.arc(sx + 58, baseY - 72, 26, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          // Storm jagged crags & poles
-          ctx.fillStyle = 'rgba(13, 30, 40, 0.75)';
-          ctx.beginPath();
-          ctx.moveTo(sx, baseY + 20);
-          ctx.lineTo(sx + 42, baseY - 78);
-          ctx.lineTo(sx + 92, baseY + 20);
-          ctx.closePath();
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-    }
-
-    _drawTerrain(ctx, level, camX, w, h) {
-      const startX = Math.max(0, camX - 60);
-      const endX = camX + w + 80;
-      const step = 16;
-
-      // Deep earth fill
-      ctx.beginPath();
-      ctx.moveTo(startX, 1800);
-      for (let x = startX; x <= endX; x += step) {
-        ctx.lineTo(x, MA.physics.getTerrainY(level, x));
-      }
-      ctx.lineTo(endX, 1800);
-      ctx.closePath();
-      ctx.fillStyle = level.palette.groundFill;
-      ctx.fill();
-
-      // Grass / wet moss rim
-      ctx.beginPath();
-      for (let x = startX; x <= endX; x += step) {
-        const y = MA.physics.getTerrainY(level, x);
-        if (x === startX) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.lineWidth = 14;
-      ctx.strokeStyle = level.palette.groundTop;
-      ctx.stroke();
-
-      // Asphalt / Cobblestone road strip along top
-      ctx.beginPath();
-      for (let x = startX; x <= endX; x += step) {
-        const y = MA.physics.getTerrainY(level, x) + 2;
-        if (x === startX) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.lineWidth = 7;
-      ctx.strokeStyle = level.palette.roadTop;
-      ctx.stroke();
-    }
-
-    _drawWaterZones(ctx, level, camX, w, t, isOverlay) {
-      const zones = level.waterZones;
-      for (let i = 0; i < zones.length; i++) {
-        const z = zones[i];
-        if (z.x2 < camX - 80 || z.x1 > camX + w + 80) continue;
-
-        const drawX1 = Math.max(z.x1, camX - 40);
-        const drawX2 = Math.min(z.x2, camX + w + 40);
-        if (drawX2 <= drawX1) continue;
-
-        ctx.save();
-        ctx.beginPath();
-        for (let x = drawX1; x <= drawX2; x += 14) {
-          const sample = MA.physics.getWaterSample(level, x, t);
-          const wy = sample ? sample.surfaceY : z.baseY;
-          if (x === drawX1) ctx.moveTo(x, wy);
-          else ctx.lineTo(x, wy);
-        }
-
-        const bottomY = z.baseY + 260;
-        ctx.lineTo(drawX2, bottomY);
-        ctx.lineTo(drawX1, bottomY);
-        ctx.closePath();
-
-        if (!isOverlay) {
-          const grad = ctx.createLinearGradient(0, z.baseY, 0, bottomY);
-          grad.addColorStop(0, level.palette.waterSurface);
-          grad.addColorStop(1, level.palette.waterDeep);
-          ctx.fillStyle = grad;
-          ctx.fill();
-        } else {
-          // Semi-transparent front water glaze + foam line
-          ctx.fillStyle = 'rgba(34, 166, 206, 0.24)';
-          ctx.fill();
-
-          // Crest foam line
-          ctx.beginPath();
-          for (let x = drawX1; x <= drawX2; x += 14) {
-            const sample = MA.physics.getWaterSample(level, x, t);
-            const wy = sample ? sample.surfaceY : z.baseY;
-            if (x === drawX1) ctx.moveTo(x, wy);
-            else ctx.lineTo(x, wy);
-          }
-          ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
-          ctx.lineWidth = 3;
-          ctx.stroke();
-
-          // Current chevrons if strong current exists
-          if (Math.abs(z.currentX) > 25) {
-            const dir = Math.sign(z.currentX);
-            const flowShift = ((t * z.currentX * 0.9) % 120 + 120) % 120;
-            ctx.strokeStyle = 'rgba(125, 211, 252, 0.48)';
-            ctx.lineWidth = 2.2;
-            for (let cx = drawX1 - 60 + flowShift; cx < drawX2; cx += 120) {
-              if (cx < z.x1 + 25 || cx > z.x2 - 25) continue;
-              const cy = z.baseY + 34;
-              ctx.beginPath();
-              ctx.moveTo(cx - dir * 8, cy - 7);
-              ctx.lineTo(cx + dir * 6, cy);
-              ctx.lineTo(cx - dir * 8, cy + 7);
-              ctx.stroke();
-            }
-          }
-        }
-        ctx.restore();
-      }
-    }
-
-    _drawFinishArch(ctx, level, t) {
-      const fx = level.finishX;
-      const fy = MA.physics.getTerrainY(level, fx);
-      ctx.save();
-      ctx.translate(fx, fy);
-
-      // Shelter / Lighthouse Beacon
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(-10, -135, 16, 135);
-      ctx.fillRect(62, -135, 16, 135);
-      ctx.fillStyle = '#0f766e';
-      ctx.fillRect(-16, -155, 100, 26);
-
-      // Beacon light pulse
-      const pulse = 0.65 + 0.35 * Math.sin(t * 5);
-      ctx.fillStyle = `rgba(52, 211, 153, ${pulse})`;
-      ctx.beginPath();
-      ctx.arc(34, -172, 12, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#ecfeff';
-      ctx.font = 'bold 12px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(level.id === 3 ? 'SANCTUARY' : 'SHELTER', 34, -138);
-
-      ctx.restore();
-    }
-
-    _drawStaticObstacles(ctx, list, camX, w) {
-      for (let i = 0; i < list.length; i++) {
-        const o = list[i];
-        if (o.x < camX - 120 || o.x > camX + w + 120 || o.y > 1400) continue;
-
-        ctx.save();
-        ctx.translate(o.x, o.y);
-        if (o.angle) ctx.rotate(o.angle);
-
-        if (o.kind === 'cone') {
-          ctx.fillStyle = '#f97316';
-          ctx.beginPath();
-          ctx.moveTo(-o.width * 0.45, o.height * 0.5);
-          ctx.lineTo(0, -o.height * 0.5);
-          ctx.lineTo(o.width * 0.45, o.height * 0.5);
-          ctx.closePath();
-          ctx.fill();
-          ctx.fillStyle = '#f8fafc';
-          ctx.fillRect(-6, -2, 12, 5);
-        } else if (o.kind === 'barrier') {
-          ctx.fillStyle = '#dc2626';
-          ctx.fillRect(-o.width * 0.5, -o.height * 0.5, o.width, o.height * 0.58);
-          ctx.fillStyle = '#f8fafc';
-          ctx.fillRect(-o.width * 0.32, -o.height * 0.42, 8, o.height * 0.42);
-          ctx.fillRect(o.width * 0.08, -o.height * 0.42, 8, o.height * 0.42);
-          ctx.fillStyle = '#475569';
-          ctx.fillRect(-o.width * 0.4, 2, 6, o.height * 0.48);
-          ctx.fillRect(o.width * 0.4 - 6, 2, 6, o.height * 0.48);
-        } else if (o.kind === 'branch') {
-          ctx.fillStyle = '#5c4033';
-          ctx.beginPath();
-          ctx.roundRect(-o.width * 0.5, -o.height * 0.4, o.width, o.height * 0.8, 6);
-          ctx.fill();
-          ctx.fillStyle = '#2e6b56';
-          ctx.beginPath();
-          ctx.arc(o.width * 0.28, -o.height * 0.35, 9, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          // Rock / Submerged Reef Rock
-          ctx.fillStyle = o.kind === 'submergedRock' ? '#334155' : '#475569';
-          ctx.beginPath();
-          ctx.moveTo(-o.width * 0.5, o.height * 0.5);
-          ctx.lineTo(-o.width * 0.35, -o.height * 0.38);
-          ctx.lineTo(o.width * 0.08, -o.height * 0.5);
-          ctx.lineTo(o.width * 0.48, -o.height * 0.15);
-          ctx.lineTo(o.width * 0.5, o.height * 0.5);
-          ctx.closePath();
-          ctx.fill();
-          ctx.strokeStyle = '#64748b';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-    }
-
-    _drawFloatingPlatforms(ctx, state, camX, w) {
-      for (let i = 0; i < state.floatingPlatforms.length; i++) {
-        const p = state.floatingPlatforms[i];
-        if (p.x < camX - 240 || p.x > camX + w + 240) continue;
-
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.angle);
-
-        // Pontoon barrels underneath
-        ctx.fillStyle = '#0ea5e9';
-        ctx.beginPath();
-        ctx.roundRect(-p.width * 0.45, 0, 38, p.height * 0.5, 6);
-        ctx.roundRect(-19, 0, 38, p.height * 0.5, 6);
-        ctx.roundRect(p.width * 0.45 - 38, 0, 38, p.height * 0.5, 6);
-        ctx.fill();
-
-        // Wooden/steel deck
-        ctx.fillStyle = '#b45309';
-        ctx.fillRect(-p.width * 0.5, -p.height * 0.5, p.width, p.height * 0.55);
-        ctx.strokeStyle = '#fde68a';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(-p.width * 0.5, -p.height * 0.5, p.width, p.height * 0.55);
-
-        ctx.restore();
-      }
-    }
-
-    _drawFloatingObstacles(ctx, state, camX, w) {
-      for (let i = 0; i < state.floatingObstacles.length; i++) {
-        const o = state.floatingObstacles[i];
-        if (o.x < camX - 120 || o.x > camX + w + 120) continue;
-
-        ctx.save();
-        ctx.translate(o.x, o.y);
-        ctx.rotate(o.angle);
-
-        if (o.kind === 'log') {
-          ctx.fillStyle = '#6b4423';
-          ctx.beginPath();
-          ctx.roundRect(-o.width * 0.5, -o.height * 0.5, o.width, o.height, 10);
-          ctx.fill();
-          ctx.strokeStyle = '#3f2713';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        } else if (o.kind === 'barrel') {
-          ctx.fillStyle = '#ea580c';
-          ctx.beginPath();
-          ctx.roundRect(-o.width * 0.5, -o.height * 0.5, o.width, o.height, 6);
-          ctx.fill();
-          ctx.fillStyle = '#fed7aa';
-          ctx.fillRect(-o.width * 0.5, -4, o.width, 8);
-        } else {
-          // Crate
-          ctx.fillStyle = '#a16207';
-          ctx.fillRect(-o.width * 0.5, -o.height * 0.5, o.width, o.height);
-          ctx.strokeStyle = '#eab308';
-          ctx.lineWidth = 2.5;
-          ctx.strokeRect(-o.width * 0.5, -o.height * 0.5, o.width, o.height);
-          ctx.beginPath();
-          ctx.moveTo(-o.width * 0.5, -o.height * 0.5);
-          ctx.lineTo(o.width * 0.5, o.height * 0.5);
-          ctx.stroke();
-        }
-
-        ctx.restore();
-      }
-    }
-
-    _drawCollectibles(ctx, state, camX, w, t) {
-      for (let i = 0; i < state.collectibles.length; i++) {
-        const c = state.collectibles[i];
-        if (c.collected || c.x < camX - 80 || c.x > camX + w + 80) continue;
-
-        const bob = Math.sin(t * 3.5 + c.phase) * 5;
-        ctx.save();
-        ctx.translate(c.x, c.baseY + bob);
-
-        // Glow halo
-        ctx.beginPath();
-        ctx.arc(0, 0, 18, 0, Math.PI * 2);
-        if (c.kind === 'energy') {
-          ctx.fillStyle = 'rgba(34, 211, 238, 0.25)';
-          ctx.fill();
-          ctx.fillStyle = '#22d3ee';
-          ctx.beginPath();
-          ctx.moveTo(2, -11);
-          ctx.lineTo(-7, 2);
-          ctx.lineTo(0, 2);
-          ctx.lineTo(-3, 12);
-          ctx.lineTo(8, -1);
-          ctx.lineTo(1, -1);
-          ctx.closePath();
-          ctx.fill();
-        } else if (c.kind === 'repair') {
-          ctx.fillStyle = 'rgba(52, 211, 153, 0.25)';
-          ctx.fill();
-          ctx.fillStyle = '#10b981';
-          ctx.beginPath();
-          ctx.roundRect(-11, -11, 22, 22, 5);
-          ctx.fill();
-          ctx.fillStyle = '#ecfdf5';
-          ctx.fillRect(-7, -2.5, 14, 5);
-          ctx.fillRect(-2.5, -7, 5, 14);
-        } else {
-          ctx.fillStyle = 'rgba(250, 204, 21, 0.25)';
-          ctx.fill();
-          ctx.fillStyle = '#facc15';
-          ctx.beginPath();
-          ctx.arc(0, 0, 10, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#fef08a';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-    }
-
-    _drawVehicle(ctx, v, t) {
-      ctx.save();
-      ctx.translate(v.x, v.y);
-      ctx.rotate(v.angle);
-
-      // Flash tint if recently damaged
-      if (v.invulnTimer > 0 && Math.floor(v.invulnTimer * 18) % 2 === 0) {
-        ctx.globalAlpha = 0.72;
-      }
-
-      // Inflatable Archimedes Auxiliary Pontoons (expand on Hydro Surge)
-      if (v.pontoonInflation > 0.04) {
-        const inf = v.pontoonInflation;
-        ctx.save();
-        ctx.fillStyle = `rgba(34, 211, 238, ${0.22 * inf})`;
-        ctx.beginPath();
-        ctx.ellipse(0, 14, 62 + inf * 10, 14 + inf * 6, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        ctx.fillStyle = '#38bdf8';
-        ctx.strokeStyle = '#e0f2fe';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.roundRect(-56, 4, 112, 11 + inf * 9, 8);
-        ctx.fill();
-        ctx.stroke();
-      }
-
-      // Subtle Archimedes waterline ripple when buoyant in water
-      if (v.inWater) {
-        const rippleW = 54 + Math.sin(t * 7) * 4;
-        ctx.strokeStyle = 'rgba(186, 230, 253, 0.52)';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(-rippleW, 16);
-        ctx.lineTo(rippleW, 16);
-        ctx.stroke();
-      }
-
-      // Hydro-hull Lower Pontoon Boat Shape
-      ctx.fillStyle = '#0f766e';
-      ctx.strokeStyle = '#99f6e4';
+      ctx.strokeStyle = floodPct > 70 ? 'rgba(251, 191, 36, 0.65)' : 'rgba(56, 189, 248, 0.4)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-54, 0);
-      ctx.lineTo(54, 0);
-      ctx.lineTo(44, 17);
-      ctx.lineTo(-46, 17);
-      ctx.closePath();
+      ctx.moveTo(0, poolY);
+      for (let x = 0; x <= LW; x += 40) {
+        ctx.lineTo(x, poolY + Math.sin(x * 0.03 + t * 4) * 2.5);
+      }
+      ctx.stroke();
+    }
+
+    _drawTerracesAndRamps(ctx, level) {
+      // Draw terraced stone masonry decks + paddy rim grass
+      for (let i = 0; i < level.terraces.length; i++) {
+        const tr = level.terraces[i];
+        const w = tr.x2 - tr.x1;
+
+        // Masonry under-wall
+        const wallGrad = ctx.createLinearGradient(0, tr.y, 0, tr.y + 42);
+        wallGrad.addColorStop(0, '#334e58');
+        wallGrad.addColorStop(1, '#1b2e38');
+        ctx.fillStyle = wallGrad;
+        drawRoundedRectPath(ctx, tr.x1, tr.y, w, 34, 8);
+        ctx.fill();
+
+        // Top mossy paddy embankment strip
+        ctx.fillStyle = '#15803d';
+        drawRoundedRectPath(ctx, tr.x1 - 4, tr.y - 6, w + 8, 11, 5);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(134, 239, 172, 0.38)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(tr.x1, tr.y - 5);
+        ctx.lineTo(tr.x2, tr.y - 5);
+        ctx.stroke();
+
+        // Terrace title plaque
+        ctx.font = '600 11px "Inter", sans-serif';
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
+        ctx.textAlign = 'left';
+        ctx.fillText(tr.label.toUpperCase(), tr.x1 + 12, tr.y + 22);
+      }
+
+      // Draw climbing stone ramps
+      for (let i = 0; i < level.ramps.length; i++) {
+        const r = level.ramps[i];
+        ctx.save();
+        ctx.strokeStyle = '#3f5d6b';
+        ctx.lineWidth = 24;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(r.x1, r.y1);
+        ctx.lineTo(r.x2, r.y2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 8]);
+        ctx.beginPath();
+        ctx.moveTo(r.x1, r.y1);
+        ctx.lineTo(r.x2, r.y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    _drawFeeders(ctx, level, state) {
+      const t = state.time;
+      for (let i = 0; i < level.feeders.length; i++) {
+        const f = level.feeders[i];
+        // Stone hillside spring nozzle
+        ctx.fillStyle = '#3b5866';
+        drawRoundedRectPath(ctx, f.x - 24, f.y - 36, 48, 22, 6);
+        ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Shimmering water trickle
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([6, 6]);
+        ctx.lineDashOffset = -t * 48;
+        ctx.beginPath();
+        ctx.moveTo(f.x, f.y - 14);
+        ctx.lineTo(f.x, f.y + 26);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.font = '700 10px "Inter", sans-serif';
+        ctx.fillStyle = '#bae6fd';
+        ctx.textAlign = 'center';
+        ctx.fillText('SLUICE FEEDER', f.x, f.y - 42);
+      }
+    }
+
+    _drawCisterns(ctx, state) {
+      for (let i = 0; i < state.cisterns.length; i++) {
+        const c = state.cisterns[i];
+        const x = c.x - c.width * 0.5;
+        const y = c.y - c.height * 0.5;
+        const fillRatio = Math.min(1, c.filled / Math.max(1, c.capacity));
+        const complete = c.filled >= c.capacity;
+
+        // Tank body
+        ctx.fillStyle = 'rgba(15, 32, 46, 0.88)';
+        drawRoundedRectPath(ctx, x, y, c.width, c.height, 10);
+        ctx.fill();
+
+        // Rising water level
+        if (fillRatio > 0) {
+          const waterH = (c.height - 10) * fillRatio;
+          const wy = y + c.height - 5 - waterH;
+          const wg = ctx.createLinearGradient(0, wy, 0, y + c.height);
+          wg.addColorStop(0, complete ? '#34d399' : '#38bdf8');
+          wg.addColorStop(1, complete ? '#059669' : '#0284c7');
+          ctx.fillStyle = wg;
+          drawRoundedRectPath(ctx, x + 5, wy, c.width - 10, waterH, 6);
+          ctx.fill();
+        }
+
+        // Tank border & gauge ticks
+        ctx.strokeStyle = complete ? '#34d399' : '#7dd3fc';
+        ctx.lineWidth = complete ? 3 : 2;
+        drawRoundedRectPath(ctx, x, y, c.width, c.height, 10);
+        ctx.stroke();
+
+        // Segment markings
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 1;
+        for (let k = 1; k < c.capacity; k++) {
+          const ty = y + c.height - (c.height * k) / c.capacity;
+          ctx.beginPath();
+          ctx.moveTo(x + 8, ty);
+          ctx.lineTo(x + 22, ty);
+          ctx.stroke();
+        }
+
+        // Label + Counter
+        ctx.textAlign = 'center';
+        ctx.font = '700 12px "Inter", sans-serif';
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillText(c.label.toUpperCase(), c.x, y - 10);
+
+        ctx.font = '800 18px "JetBrains Mono", monospace';
+        ctx.fillStyle = complete ? '#a7f3d0' : '#ffffff';
+        ctx.fillText(`${c.filled}/${c.capacity}`, c.x, c.y + 6);
+      }
+    }
+
+    _drawConveyors(ctx, state) {
+      const t = state.time;
+      for (let i = 0; i < state.conveyors.length; i++) {
+        const c = state.conveyors[i];
+        const w = c.x2 - c.x1;
+        const flashing = c.flashTimer > 0;
+
+        // Sluice trough background
+        ctx.fillStyle = flashing ? 'rgba(245, 158, 11, 0.24)' : 'rgba(12, 34, 48, 0.85)';
+        drawRoundedRectPath(ctx, c.x1, c.y - 12, w, 24, 8);
+        ctx.fill();
+
+        ctx.strokeStyle = flashing ? '#fbbf24' : '#38bdf8';
+        ctx.lineWidth = flashing ? 2.8 : 1.8;
+        drawRoundedRectPath(ctx, c.x1, c.y - 12, w, 24, 8);
+        ctx.stroke();
+
+        // Moving flow chevrons showing conveyor direction (+1 right, -1 left)
+        const spacing = 36;
+        const shift = ((t * c.speed * c.dir) % spacing + spacing) % spacing;
+        ctx.strokeStyle = flashing ? '#fde68a' : 'rgba(125, 211, 252, 0.78)';
+        ctx.lineWidth = 2.2;
+        for (let x = c.x1 + 14 + shift; x < c.x2 - 14; x += spacing) {
+          ctx.beginPath();
+          if (c.dir > 0) {
+            ctx.moveTo(x - 5, c.y - 5);
+            ctx.lineTo(x + 4, c.y);
+            ctx.lineTo(x - 5, c.y + 5);
+          } else {
+            ctx.moveTo(x + 5, c.y - 5);
+            ctx.lineTo(x - 4, c.y);
+            ctx.lineTo(x + 5, c.y + 5);
+          }
+          ctx.stroke();
+        }
+
+        // End caps (drain grate vs pump intake)
+        if (c.leftCap === 'drain') {
+          this._drawDrainCap(ctx, c.x1, c.y);
+        }
+        if (c.rightCap === 'drain') {
+          this._drawDrainCap(ctx, c.x2, c.y);
+        }
+
+        if (flashing) {
+          ctx.font = '800 11px "Inter", sans-serif';
+          ctx.fillStyle = '#fde68a';
+          ctx.textAlign = 'center';
+          ctx.fillText('REVERSED!', (c.x1 + c.x2) * 0.5, c.y - 18);
+        }
+      }
+    }
+
+    _drawDrainCap(ctx, x, y) {
+      ctx.fillStyle = '#991b1b';
+      ctx.beginPath();
+      ctx.arc(x, y, 10, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#fca5a5';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    _drawPumps(ctx, state) {
+      const dockedId = state.vehicle ? state.vehicle.dockedPumpId : null;
+      const revSoon = state.activationCount % 3 === 2;
+
+      for (let i = 0; i < state.pumps.length; i++) {
+        const p = state.pumps[i];
+        const isDocked = p.id === dockedId;
+
+        // Inclined Archimedes Screw Tube from intake (p.x, p.intakeY) to drop (p.dropX, p.dropY)
+        const sx = p.x;
+        const sy = p.intakeY;
+        const ex = p.dropX;
+        const ey = p.dropY;
+        const dx = ex - sx;
+        const dy = ey - sy;
+        const len = Math.hypot(dx, dy) || 1;
+        const angle = Math.atan2(dy, dx);
+
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(angle);
+
+        // Glass/steel outer cylinder
+        ctx.fillStyle = isDocked ? 'rgba(45, 212, 191, 0.22)' : 'rgba(30, 58, 76, 0.55)';
+        drawRoundedRectPath(ctx, 0, -13, len, 26, 8);
+        ctx.fill();
+        ctx.strokeStyle = p.pulseTimer > 0 ? '#fde047' : isDocked ? '#2dd4bf' : '#64748b';
+        ctx.lineWidth = isDocked ? 2.5 : 1.6;
+        drawRoundedRectPath(ctx, 0, -13, len, 26, 8);
+        ctx.stroke();
+
+        // Central rotating axle
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(6, 0);
+        ctx.lineTo(len - 6, 0);
+        ctx.stroke();
+
+        // Helical screw blades animated by p.screwAngle
+        ctx.strokeStyle = isDocked ? '#5eead4' : '#94a3b8';
+        ctx.lineWidth = 2.4;
+        const pitch = 20;
+        const phase = ((p.screwAngle / (Math.PI * 2)) % 1 + 1) % 1;
+        ctx.beginPath();
+        for (let u = 8 + phase * pitch; u < len - 8; u += pitch) {
+          ctx.moveTo(u - 4, -10);
+          ctx.lineTo(u + 6, 10);
+        }
+        ctx.stroke();
+        ctx.restore();
+
+        // Dock platform ring around vehicle dock position
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y - 12, 30, 0, Math.PI * 2);
+        ctx.strokeStyle = isDocked
+          ? revSoon
+            ? '#fbbf24'
+            : '#2dd4bf'
+          : 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = isDocked ? 3.2 : 1.5;
+        ctx.setLineDash(isDocked ? [] : [5, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Circular rotation activation progress arc
+        if (p.rotationProgress > 0.01) {
+          ctx.beginPath();
+          ctx.arc(
+            p.x,
+            p.y - 12,
+            34,
+            -Math.PI * 0.5,
+            -Math.PI * 0.5 + Math.PI * 2 * p.rotationProgress
+          );
+          ctx.strokeStyle = revSoon ? '#f59e0b' : '#38bdf8';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+        }
+
+        // Pump label & prompt badge
+        ctx.font = '700 11px "Inter", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = isDocked ? '#99f6e4' : '#cbd5e1';
+        ctx.fillText(p.name, p.x, p.y + 34);
+
+        if (isDocked) {
+          ctx.fillStyle = revSoon ? '#fbbf24' : '#38bdf8';
+          ctx.font = '800 11px "Inter", sans-serif';
+          ctx.fillText(
+            revSoon ? 'HOLD SPACE/CLICK (NEXT REVERSES!)' : 'HOLD SPACE / CLICK TO ROTATE',
+            p.x,
+            p.y - 48
+          );
+        }
+        ctx.restore();
+      }
+    }
+
+    _drawParcels(ctx, state) {
+      const r = MA.CONSTANTS ? MA.CONSTANTS.PARCEL_RADIUS : 11;
+      for (let i = 0; i < state.parcels.length; i++) {
+        const p = state.parcels[i];
+        const liftGlow = p.state === 'lifting';
+
+        ctx.save();
+        // Outer water aura
+        ctx.fillStyle = liftGlow ? 'rgba(45, 212, 191, 0.35)' : 'rgba(56, 189, 248, 0.3)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r + 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Droplet / parcel body
+        const grad = ctx.createRadialGradient(p.x - 3, p.y - 3, 2, p.x, p.y, r);
+        grad.addColorStop(0, '#e0f2fe');
+        grad.addColorStop(0.6, liftGlow ? '#2dd4bf' : '#38bdf8');
+        grad.addColorStop(1, '#0369a1');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    _drawRunoffZones(ctx, state) {
+      const t = state.time;
+      for (let i = 0; i < state.runoffZones.length; i++) {
+        const r = state.runoffZones[i];
+        const x = r.x - r.width * 0.5;
+        const h = r.yBottom - r.yTop;
+
+        if (r.mode === 'staticPool') {
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.35)';
+          drawRoundedRectPath(ctx, x, r.yTop, r.width, h, 8);
+          ctx.fill();
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.font = '700 10px "Inter", sans-serif';
+          ctx.fillStyle = '#fde68a';
+          ctx.textAlign = 'center';
+          ctx.fillText('RUNOFF POOL', r.x, r.yTop - 8);
+          continue;
+        }
+
+        if (r.phaseState === 'idle') {
+          // Spillway chute grate overhead
+          ctx.fillStyle = 'rgba(30, 41, 59, 0.7)';
+          drawRoundedRectPath(ctx, x + 8, r.yTop - 16, r.width - 16, 16, 4);
+          ctx.fill();
+        } else if (r.phaseState === 'warning') {
+          // Pulsing amber hazard column before monsoon surge
+          const pulse = 0.25 + 0.3 * Math.sin(t * 14);
+          ctx.fillStyle = `rgba(245, 158, 11, ${pulse.toFixed(2)})`;
+          ctx.fillRect(x, r.yTop, r.width, h);
+
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([8, 6]);
+          ctx.strokeRect(x, r.yTop, r.width, h);
+          ctx.setLineDash([]);
+
+          ctx.font = '800 12px "Inter", sans-serif';
+          ctx.fillStyle = '#fde047';
+          ctx.textAlign = 'center';
+          ctx.fillText('RUNOFF SURGE!', r.x, r.yTop - 10);
+        } else if (r.phaseState === 'active') {
+          // Active overflowing monsoon torrent
+          const torrentGrad = ctx.createLinearGradient(x, 0, x + r.width, 0);
+          torrentGrad.addColorStop(0, 'rgba(234, 88, 12, 0.32)');
+          torrentGrad.addColorStop(0.5, 'rgba(56, 189, 248, 0.68)');
+          torrentGrad.addColorStop(1, 'rgba(234, 88, 12, 0.32)');
+          ctx.fillStyle = torrentGrad;
+          ctx.fillRect(x, r.yTop, r.width, h);
+
+          ctx.strokeStyle = '#f97316';
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(x, r.yTop, r.width, h);
+
+          // Fast downward water streaks
+          ctx.strokeStyle = 'rgba(224, 242, 254, 0.85)';
+          ctx.lineWidth = 2.5;
+          for (let k = 0; k < 4; k++) {
+            const sx = x + 12 + k * ((r.width - 24) / 3);
+            const offset = ((t * 360 + k * 48) % h);
+            ctx.beginPath();
+            ctx.moveTo(sx, r.yTop + offset);
+            ctx.lineTo(sx, Math.min(r.yBottom, r.yTop + offset + 28));
+            ctx.stroke();
+          }
+
+          ctx.font = '800 11px "Inter", sans-serif';
+          ctx.fillStyle = '#fed7aa';
+          ctx.textAlign = 'center';
+          ctx.fillText('OVERFLOWING!', r.x, r.yTop - 10);
+        }
+      }
+    }
+
+    _drawVehicle(ctx, state) {
+      const v = state.vehicle;
+      if (!v) return;
+
+      // Optional pointer destination marker
+      if (v.pointerTarget) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(v.pointerTarget.x, v.pointerTarget.y - 12, 14, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (v.invulnTimer > 0 && Math.floor(v.invulnTimer * 14) % 2 === 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+      } else {
+        ctx.save();
+      }
+
+      ctx.translate(v.x, v.y - 18);
+      ctx.scale(v.facing || 1, 1);
+
+      // Chassis hull
+      const hullGrad = ctx.createLinearGradient(0, -18, 0, 12);
+      hullGrad.addColorStop(0, '#0ea5e9');
+      hullGrad.addColorStop(1, '#0369a1');
+      ctx.fillStyle = hullGrad;
+      drawRoundedRectPath(ctx, -30, -12, 60, 22, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 1.8;
       ctx.stroke();
 
-      // Main Amphibious Cabin Body
-      ctx.fillStyle = '#e2e8f0';
-      ctx.beginPath();
-      ctx.moveTo(-46, 1);
-      ctx.lineTo(-36, -24);
-      ctx.lineTo(14, -24);
-      ctx.lineTo(36, -7);
-      ctx.lineTo(54, -4);
-      ctx.lineTo(54, 2);
-      ctx.closePath();
+      // Glass cab
+      ctx.fillStyle = '#0f172a';
+      drawRoundedRectPath(ctx, -12, -25, 28, 15, 6);
       ctx.fill();
-      ctx.strokeStyle = '#475569';
+      ctx.strokeStyle = '#7dd3fc';
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // Cabin Windshield & Side Window
-      ctx.fillStyle = '#0f2936';
-      ctx.beginPath();
-      ctx.moveTo(-26, -20);
-      ctx.lineTo(11, -20);
-      ctx.lineTo(29, -7);
-      ctx.lineTo(-26, -7);
-      ctx.closePath();
+      // Front rotate-driven Archimedes coupling auger head
+      ctx.save();
+      ctx.translate(30, -3);
+      ctx.rotate(v.screwAngle || 0);
+      ctx.fillStyle = '#f59e0b';
+      drawRoundedRectPath(ctx, -4, -9, 14, 18, 4);
       ctx.fill();
-
-      // Roof Beacon & Archimedes Crest
-      ctx.fillStyle = v.surgeActive ? '#22d3ee' : '#2dd4bf';
-      ctx.fillRect(-16, -29, 18, 5);
-      ctx.fillStyle = '#0d9488';
-      ctx.fillRect(-42, -5, 42, 4);
-
-      // Headlight beam in rainy weather
-      const beamGrad = ctx.createLinearGradient(54, -4, 210, -4);
-      beamGrad.addColorStop(0, 'rgba(254, 249, 195, 0.42)');
-      beamGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
-      ctx.fillStyle = beamGrad;
+      ctx.strokeStyle = '#fef3c7';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(54, -4);
-      ctx.lineTo(210, -34);
-      ctx.lineTo(210, 26);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(-2, -6);
+      ctx.lineTo(8, 6);
+      ctx.moveTo(-2, 6);
+      ctx.lineTo(8, -6);
+      ctx.stroke();
+      ctx.restore();
 
-      // Rear Hydro-Propeller spin when in water
-      if (v.inWater) {
+      // Wheels
+      const wheelOffsets = [-19, 19];
+      for (let i = 0; i < wheelOffsets.length; i++) {
         ctx.save();
-        ctx.translate(-56, 10);
-        const blade = Math.sin(t * 28) * 8;
-        ctx.strokeStyle = '#bae6fd';
-        ctx.lineWidth = 3;
+        ctx.translate(wheelOffsets[i], 10);
+        ctx.rotate(v.wheelRotation || 0);
+        ctx.fillStyle = '#0f172a';
         ctx.beginPath();
-        ctx.moveTo(0, -blade);
-        ctx.lineTo(0, blade);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Suspension Struts & Wheels
-      const wheelOffsets = [
-        { x: -MA.CONSTANTS.WHEEL_BASE_HALF, comp: v.rearCompression },
-        { x: MA.CONSTANTS.WHEEL_BASE_HALF, comp: v.frontCompression }
-      ];
-      for (let i = 0; i < 2; i++) {
-        const wPos = wheelOffsets[i];
-        const wy = MA.CONSTANTS.WHEEL_OFFSET_Y - wPos.comp * 0.45;
-        // Strut
-        ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(wPos.x, 6);
-        ctx.lineTo(wPos.x, wy);
-        ctx.stroke();
-
-        // Tire + Paddle Tread Spokes
-        ctx.save();
-        ctx.translate(wPos.x, wy);
-        ctx.rotate(v.wheelRotation);
-        ctx.fillStyle = '#1e293b';
-        ctx.beginPath();
-        ctx.arc(0, 0, MA.CONSTANTS.WHEEL_RADIUS, 0, Math.PI * 2);
+        ctx.arc(0, 0, 9, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#5eead4';
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
-
-        // Spokes
         ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = 2;
-        for (let s = 0; s < 3; s++) {
-          const a = (s * Math.PI) / 3;
-          ctx.beginPath();
-          ctx.moveTo(Math.cos(a) * -10, Math.sin(a) * -10);
-          ctx.lineTo(Math.cos(a) * 10, Math.sin(a) * 10);
-          ctx.stroke();
-        }
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-6, 0);
+        ctx.lineTo(6, 0);
+        ctx.moveTo(0, -6);
+        ctx.lineTo(0, 6);
+        ctx.stroke();
         ctx.restore();
       }
 
       ctx.restore();
     }
 
-    _drawParticles(ctx, particles) {
-      for (let i = 0; i < particles.length; i++) {
-        const p = particles[i];
-        const alpha = Math.max(0, p.life / p.maxLife);
-        ctx.save();
+    _drawParticles(ctx, state) {
+      for (let i = 0; i < state.particles.length; i++) {
+        const pt = state.particles[i];
+        const alpha = Math.max(0, pt.life / pt.maxLife);
+        ctx.fillStyle = pt.color || '#7dd3fc';
         ctx.globalAlpha = alpha;
-        if (p.kind === 'splash') ctx.fillStyle = '#bae6fd';
-        else if (p.kind === 'spark') ctx.fillStyle = '#fb923c';
-        else if (p.kind === 'repair') ctx.fillStyle = '#34d399';
-        else if (p.kind === 'orb') ctx.fillStyle = '#facc15';
-        else ctx.fillStyle = '#22d3ee';
-
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, pt.size || 3, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
     }
 
-    _drawRain(ctx, w, h, intensity, dt, paused) {
+    _drawRainAndFlash(ctx, level, LW, LH) {
+      const intensity = level ? level.rainIntensity : 0.6;
       ctx.save();
-      const count = Math.floor(this.rainDrops.length * Math.min(1, intensity / 1.35));
-      const windDx = -140 * intensity;
-      const fallDy = 740 * (0.85 + intensity * 0.25);
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      const dropCount = Math.min(this.rainDrops.length, Math.round(90 + 60 * intensity));
+      for (let i = 0; i < dropCount; i++) {
+        const r = this.rainDrops[i];
+        ctx.moveTo(r.x, r.y);
+        ctx.lineTo(r.x - r.len * 0.14, r.y + r.len);
+      }
+      ctx.stroke();
 
-      ctx.lineCap = 'round';
-      for (let i = 0; i < count; i++) {
-        const d = this.rainDrops[i];
-        if (!paused) {
-          d.x += (windDx * d.speed * dt) / w;
-          d.y += (fallDy * d.speed * dt) / h;
-          if (d.y > 1.05) {
-            d.y = -0.05;
-            d.x = Math.random() * 1.15;
-          }
-          if (d.x < -0.1) d.x += 1.15;
-        }
-        const px = d.x * w;
-        const py = d.y * h;
-        ctx.strokeStyle =
-          d.layer === 0 ? 'rgba(186, 230, 253, 0.34)' : 'rgba(125, 211, 252, 0.20)';
-        ctx.lineWidth = d.layer === 0 ? 1.5 : 1;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px - 4 * intensity, py + d.len);
-        ctx.stroke();
+      if (this.lightningAlpha > 0) {
+        ctx.fillStyle = `rgba(224, 242, 254, ${this.lightningAlpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, LW, LH);
       }
       ctx.restore();
     }

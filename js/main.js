@@ -1,459 +1,515 @@
-/* js/main.js — Application controller, input handling, and 60fps game loop */
+/* js/main.js — Main single-screen game loop, keyboard/mouse input, and 2-stage flow for G0751 */
 (function (global) {
   'use strict';
 
   const MA = (global.MA = global.MA || {});
 
-  const STORAGE_KEY = 'monsoon_archimedes_progress_v1';
-
   class MonsoonGameApp {
-    constructor() {
-      this.canvas = document.getElementById('gameCanvas');
+    constructor(doc) {
+      this.doc = doc || global.document;
+      this.canvas = this.doc.getElementById('game-canvas');
       this.renderer = new MA.GameRenderer(this.canvas);
-      this.ui = new MA.UIManager();
+      this.ui = new MA.UIManager(this.doc);
 
-      this.mode = 'menu'; // menu | playing | paused | complete | gameover | victory
-      this.returnScreenFromManual = 'mainMenu';
+      this.mode = 'menu'; // menu | levels | instructions | playing | pause | complete | gameover | victory
       this.currentLevelId = 1;
-      this.runtimeLevel = null;
-      this.state = null;
-      this.lastFrameTs = 0;
+      this.totalCampaignScore = 0;
 
-      this.progress = this._loadProgress();
+      this.level = MA.levels.buildRuntimeLevel(1);
+      this.state = this._createInitialState(this.level);
+
       this.input = {
         left: false,
         right: false,
-        tiltUp: false,
-        tiltDown: false,
-        surge: false
+        up: false,
+        down: false,
+        rotate: false,
+        rotateCW: false,
+        rotateCCW: false,
+        mouseRotate: false,
+        wheelRotateTimer: 0
       };
 
-      this._bindEvents();
-      this._initAttractScene();
-      this.ui.updateAudioButtons(MA.audio.enabled);
-      this.ui.showScreen('mainMenu');
-      this.ui.setGameplayVisible(false);
+      this._lastTs = 0;
+      this._rafId = null;
 
-      this.renderer.resize();
-      global.requestAnimationFrame((ts) => this._loop(ts));
+      this._bindButtons();
+      this._bindKeyboard();
+      this._bindCanvasPointer();
+      this._bindResize();
+
+      this.ui.showScreen('menu');
+      this.ui.setAudioIcon(MA.audio ? MA.audio.enabled : true);
     }
 
-    _loadProgress() {
-      try {
-        const raw = global.localStorage.getItem(STORAGE_KEY);
-        return raw ? JSON.parse(raw) : {};
-      } catch (e) {
-        return {};
-      }
-    }
-
-    _saveProgress() {
-      try {
-        global.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.progress));
-      } catch (e) {
-        // Ignore storage quota errors
-      }
-    }
-
-    _initAttractScene() {
-      // Load Level 1 in background so the menu sits over an atmospheric rainy world
-      this._prepareLevel(1);
-      this.mode = 'menu';
-    }
-
-    _prepareLevel(levelId) {
-      this.currentLevelId = levelId;
-      this.runtimeLevel = MA.levels.buildRuntimeLevel(levelId);
-      const vehicle = MA.physics.createVehicle(
-        this.runtimeLevel.startX,
-        this.runtimeLevel.startY
-      );
-
-      this.state = {
+    _createInitialState(level) {
+      return {
         time: 0,
         elapsed: 0,
         paused: false,
-        startX: this.runtimeLevel.startX,
-        vehicle,
-        staticObstacles: this.runtimeLevel.staticObstacles,
-        floatingObstacles: this.runtimeLevel.floatingObstacles,
-        floatingPlatforms: this.runtimeLevel.floatingPlatforms,
-        collectibles: this.runtimeLevel.collectibles,
+        vehicle: MA.physics.createVehicle(level.startX, level.startY),
+        conveyors: level.conveyors.map((c) => ({ ...c })),
+        pumps: level.pumps.map((p) => ({ ...p })),
+        cisterns: level.cisterns.map((c) => ({ ...c })),
+        runoffZones: level.runoffZones.map((r) => ({ ...r })),
+        parcels: level.initialParcels.map((p) => ({ ...p })),
         particles: [],
+        activationCount: 0,
+        reversalsTriggered: 0,
+        parcelsLifted: 0,
+        runoffOverflowPct: 0,
+        spawnTimer: 1.5,
+        feederIndex: 0,
+        nextParcelId: 20,
         score: 0,
-        collectedCount: 0,
-        camera: {
-          x: 0,
-          y: 0
-        }
+        lastEvent: null
       };
-
-      this._updateCamera(1);
     }
 
     startLevel(levelId) {
-      MA.audio.init();
+      if (MA.audio) MA.audio.init();
+      this.currentLevelId = levelId === 2 ? 2 : 1;
+      if (this.currentLevelId === 1) {
+        this.totalCampaignScore = 0;
+      }
+
+      this.level = MA.levels.buildRuntimeLevel(this.currentLevelId);
+      this.state = this._createInitialState(this.level);
       this._clearInputs();
-      this._prepareLevel(levelId);
+
       this.mode = 'playing';
-      this.ui.hideAllScreens();
-      this.ui.setGameplayVisible(true);
-      this.ui.updateHUD(this.runtimeLevel.config, this.state);
-      MA.audio.setGameplayState(true, this.runtimeLevel.config.rainIntensity);
-    }
+      this.ui.setLevelInfo(this.level.config);
+      this.ui.showScreen('playing');
 
-    pauseGame() {
-      if (this.mode !== 'playing') return;
-      this.mode = 'paused';
-      this.state.paused = true;
-      this._clearInputs();
-      MA.audio.setGameplayState(false, this.runtimeLevel.config.rainIntensity);
-      this.ui.showPause(this.runtimeLevel.config);
-    }
+      const startTip = this.level.config.tips.find((t) => t.trigger === 'start');
+      if (startTip) {
+        this.level.triggeredTips.add('start');
+        this.ui.setBanner(startTip.text);
+      }
 
-    resumeGame() {
-      if (this.mode !== 'paused') return;
-      this.mode = 'playing';
-      this.state.paused = false;
-      this.ui.hideAllScreens();
-      MA.audio.setGameplayState(true, this.runtimeLevel.config.rainIntensity);
-    }
-
-    restartLevel() {
-      this.startLevel(this.currentLevelId);
-    }
-
-    returnToMenu() {
-      this._clearInputs();
-      this.mode = 'menu';
-      this.ui.setGameplayVisible(false);
-      this.ui.showScreen('mainMenu');
-      MA.audio.setGameplayState(false, 0.75);
-    }
-
-    openLevelSelect() {
-      this.ui.renderLevelCards(this.progress, (levelId) => this.startLevel(levelId));
-      this.ui.showScreen('levelSelect');
-    }
-
-    openInstructions(fromScreen) {
-      this.returnScreenFromManual = fromScreen || 'mainMenu';
-      this.ui.showScreen('instructions');
+      this.ui.updateHud(this.level.config, this.state);
+      if (MA.audio) MA.audio.setGameplayState(true, this.level.config.rainIntensity);
     }
 
     _clearInputs() {
       this.input.left = false;
       this.input.right = false;
-      this.input.tiltUp = false;
-      this.input.tiltDown = false;
-      this.input.surge = false;
+      this.input.up = false;
+      this.input.down = false;
+      this.input.rotate = false;
+      this.input.rotateCW = false;
+      this.input.rotateCCW = false;
+      this.input.mouseRotate = false;
+      this.input.wheelRotateTimer = 0;
     }
 
-    _bindEvents() {
-      global.addEventListener('resize', () => this.renderer.resize());
-      global.addEventListener('blur', () => this._clearInputs());
-      if (typeof document.addEventListener === 'function') {
-        document.addEventListener('visibilitychange', () => {
-          if (document.hidden) {
-            this._clearInputs();
-            if (this.mode === 'playing') {
-              this.pauseGame();
-            }
-          }
-        });
+    togglePause() {
+      if (this.mode === 'playing') {
+        this.mode = 'pause';
+        this.state.paused = true;
+        this._clearInputs();
+        this.ui.showScreen('pause');
+        if (MA.audio) MA.audio.setGameplayState(false, this.level.config.rainIntensity);
+      } else if (this.mode === 'pause') {
+        this.mode = 'playing';
+        this.state.paused = false;
+        this.ui.showScreen('playing');
+        if (MA.audio) MA.audio.setGameplayState(true, this.level.config.rainIntensity);
       }
+    }
 
-      // Keyboard input
-      global.addEventListener('keydown', (e) => {
-        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
-          if (this.mode === 'playing') e.preventDefault();
+    restartCurrentLevel() {
+      this.startLevel(this.currentLevelId);
+    }
+
+    _bindButtons() {
+      const bindClick = (id, fn) => {
+        const el = this.doc.getElementById(id);
+        if (el) el.addEventListener('click', fn);
+      };
+
+      bindClick('btn-start', () => this.startLevel(1));
+      bindClick('btn-levels', () => {
+        this.mode = 'levels';
+        this.ui.showScreen('levels');
+      });
+      bindClick('btn-instructions', () => {
+        this.mode = 'instructions';
+        this.ui.showScreen('instructions');
+      });
+      bindClick('btn-levels-back', () => {
+        this.mode = 'menu';
+        this.ui.showScreen('menu');
+      });
+      bindClick('btn-instructions-back', () => {
+        this.mode = 'menu';
+        this.ui.showScreen('menu');
+      });
+
+      const stageButtons = this.doc.querySelectorAll('.level-launch');
+      stageButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const lvl = Number(btn.getAttribute('data-level')) || 1;
+          this.startLevel(lvl);
+        });
+      });
+
+      bindClick('btn-pause', () => this.togglePause());
+      bindClick('btn-resume', () => this.togglePause());
+      bindClick('btn-restart', () => this.restartCurrentLevel());
+      bindClick('btn-pause-restart', () => this.restartCurrentLevel());
+      bindClick('btn-retry', () => this.restartCurrentLevel());
+      bindClick('btn-complete-replay', () => this.restartCurrentLevel());
+      bindClick('btn-victory-replay', () => this.startLevel(1));
+
+      bindClick('btn-next-level', () => this.startLevel(2));
+
+      const toMenu = () => {
+        this.mode = 'menu';
+        this._clearInputs();
+        this.ui.showScreen('menu');
+        if (MA.audio) MA.audio.setGameplayState(false, 0.5);
+      };
+
+      bindClick('btn-pause-menu', toMenu);
+      bindClick('btn-complete-menu', toMenu);
+      bindClick('btn-gameover-menu', toMenu);
+      bindClick('btn-victory-menu', toMenu);
+
+      bindClick('btn-audio', () => {
+        if (MA.audio) {
+          const enabled = MA.audio.toggle();
+          this.ui.setAudioIcon(enabled);
         }
+      });
+
+      // Bind on-screen hold controls for mouse & touch accessibility
+      const bindHold = (id, key) => {
+        const el = this.doc.getElementById(id);
+        if (!el) return;
+        const down = (e) => {
+          e.preventDefault();
+          this.input[key] = true;
+          el.classList.add('pressed');
+        };
+        const up = () => {
+          this.input[key] = false;
+          el.classList.remove('pressed');
+        };
+        el.addEventListener('pointerdown', down);
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointerleave', up);
+        el.addEventListener('pointercancel', up);
+      };
+
+      bindHold('btn-drive-left', 'left');
+      bindHold('btn-drive-right', 'right');
+      bindHold('btn-climb-up', 'up');
+      bindHold('btn-climb-down', 'down');
+      bindHold('btn-rotate-ccw', 'rotateCCW');
+      bindHold('btn-rotate-cw', 'rotateCW');
+    }
+
+    _bindKeyboard() {
+      const onKeyDown = (e) => {
+        if (e.repeat && (e.code === 'KeyP' || e.code === 'Escape' || e.code === 'KeyR' || e.code === 'KeyM')) {
+          return;
+        }
+
+        if (e.code === 'KeyM') {
+          if (MA.audio) {
+            const enabled = MA.audio.toggle();
+            this.ui.setAudioIcon(enabled);
+          }
+          return;
+        }
+
+        if (e.code === 'KeyR' && (this.mode === 'playing' || this.mode === 'pause' || this.mode === 'gameover' || this.mode === 'complete')) {
+          e.preventDefault();
+          this.restartCurrentLevel();
+          return;
+        }
+
+        if (e.code === 'KeyP' || e.code === 'Escape') {
+          if (this.mode === 'playing' || this.mode === 'pause') {
+            e.preventDefault();
+            this.togglePause();
+          }
+          return;
+        }
+
+        if (e.code === 'Enter') {
+          if (this.mode === 'menu') {
+            this.startLevel(1);
+          } else if (this.mode === 'complete') {
+            this.startLevel(2);
+          } else if (this.mode === 'gameover') {
+            this.restartCurrentLevel();
+          } else if (this.mode === 'victory') {
+            this.startLevel(1);
+          }
+          return;
+        }
+
+        if (this.mode !== 'playing') return;
+
         switch (e.code) {
-          case 'ArrowRight':
-          case 'KeyD':
-            this.input.right = true;
-            break;
           case 'ArrowLeft':
           case 'KeyA':
             this.input.left = true;
             break;
+          case 'ArrowRight':
+          case 'KeyD':
+            this.input.right = true;
+            break;
           case 'ArrowUp':
           case 'KeyW':
-            this.input.tiltUp = true;
+            this.input.up = true;
             break;
           case 'ArrowDown':
           case 'KeyS':
-            this.input.tiltDown = true;
+            this.input.down = true;
             break;
           case 'Space':
-            this.input.surge = true;
+          case 'KeyE':
+            e.preventDefault();
+            this.input.rotateCW = true;
             break;
-          case 'KeyP':
-          case 'Escape':
-            if (this.mode === 'playing') this.pauseGame();
-            else if (this.mode === 'paused') this.resumeGame();
+          case 'KeyQ':
+            this.input.rotateCCW = true;
             break;
-          case 'KeyR':
-            if (this.mode === 'playing' || this.mode === 'paused' || this.mode === 'gameover') {
-              this.restartLevel();
-            }
-            break;
-          case 'KeyM':
-            this._toggleAudio();
+          default:
             break;
         }
-      });
+      };
 
-      global.addEventListener('keyup', (e) => {
+      const onKeyUp = (e) => {
         switch (e.code) {
-          case 'ArrowRight':
-          case 'KeyD':
-            this.input.right = false;
-            break;
           case 'ArrowLeft':
           case 'KeyA':
             this.input.left = false;
             break;
+          case 'ArrowRight':
+          case 'KeyD':
+            this.input.right = false;
+            break;
           case 'ArrowUp':
           case 'KeyW':
-            this.input.tiltUp = false;
+            this.input.up = false;
             break;
           case 'ArrowDown':
           case 'KeyS':
-            this.input.tiltDown = false;
+            this.input.down = false;
             break;
           case 'Space':
-            this.input.surge = false;
+          case 'KeyE':
+            this.input.rotateCW = false;
+            break;
+          case 'KeyQ':
+            this.input.rotateCCW = false;
+            break;
+          default:
             break;
         }
-      });
+      };
 
-      // Menu & Overlay Buttons
-      document.getElementById('btnStartGame').addEventListener('click', () => this.startLevel(1));
-      document.getElementById('btnLevelSelect').addEventListener('click', () => this.openLevelSelect());
-      document.getElementById('btnInstructions').addEventListener('click', () => this.openInstructions('mainMenu'));
-      document.getElementById('btnAudioMenu').addEventListener('click', () => this._toggleAudio());
-
-      document.getElementById('btnBackFromLevels').addEventListener('click', () => {
-        this.ui.showScreen('mainMenu');
-      });
-      document.getElementById('btnBackFromInstructions').addEventListener('click', () => {
-        this.ui.showScreen(this.returnScreenFromManual);
-      });
-
-      // HUD Buttons
-      document.getElementById('btnAudioHud').addEventListener('click', () => this._toggleAudio());
-      document.getElementById('btnRestartHud').addEventListener('click', () => this.restartLevel());
-      document.getElementById('btnPauseHud').addEventListener('click', () => this.pauseGame());
-
-      // Pause Menu Buttons
-      document.getElementById('btnResumeGame').addEventListener('click', () => this.resumeGame());
-      document.getElementById('btnRestartFromPause').addEventListener('click', () => this.restartLevel());
-      document.getElementById('btnInstructionsFromPause').addEventListener('click', () =>
-        this.openInstructions('pause')
-      );
-      document.getElementById('btnMenuFromPause').addEventListener('click', () => this.returnToMenu());
-
-      // Level Complete Buttons
-      document.getElementById('btnNextLevel').addEventListener('click', () => {
-        const nextId = Math.min(3, this.currentLevelId + 1);
-        this.startLevel(nextId);
-      });
-      document.getElementById('btnReplayLevel').addEventListener('click', () => this.restartLevel());
-      document.getElementById('btnMenuFromComplete').addEventListener('click', () => this.returnToMenu());
-
-      // Game Over Buttons
-      document.getElementById('btnRetryLevel').addEventListener('click', () => this.restartLevel());
-      document.getElementById('btnLevelSelectFromOver').addEventListener('click', () => {
-        this.ui.setGameplayVisible(false);
-        this.openLevelSelect();
-      });
-      document.getElementById('btnMenuFromOver').addEventListener('click', () => this.returnToMenu());
-
-      // Final Victory Buttons
-      document.getElementById('btnPlayAgainCampaign').addEventListener('click', () => this.startLevel(1));
-      document.getElementById('btnLevelSelectFromVictory').addEventListener('click', () => {
-        this.ui.setGameplayVisible(false);
-        this.openLevelSelect();
-      });
-      document.getElementById('btnMenuFromVictory').addEventListener('click', () => this.returnToMenu());
-
-      // On-Screen Touch/Pointer Controls
-      this._bindHoldButton('btnCtrlLeft', 'left');
-      this._bindHoldButton('btnCtrlRight', 'right');
-      this._bindHoldButton('btnCtrlTiltBack', 'tiltUp');
-      this._bindHoldButton('btnCtrlTiltFwd', 'tiltDown');
-      this._bindHoldButton('btnCtrlSurge', 'surge');
+      global.addEventListener('keydown', onKeyDown);
+      global.addEventListener('keyup', onKeyUp);
     }
 
-    _bindHoldButton(elementId, inputKey) {
-      const el = document.getElementById(elementId);
-      if (!el) return;
-      const activate = (e) => {
+    _bindCanvasPointer() {
+      if (!this.canvas) return;
+
+      this.canvas.addEventListener('pointerdown', (e) => {
+        if (this.mode !== 'playing') return;
+        const pt = this.renderer.clientToLogical(e.clientX, e.clientY);
+        const v = this.state.vehicle;
+
+        // If docked at a pump and clicking near the pump or vehicle (or right click), rotate the screw!
+        const dockedPump = this.state.pumps.find((p) => p.id === v.dockedPumpId);
+        if (
+          dockedPump &&
+          (e.button === 2 ||
+            Math.hypot(pt.x - dockedPump.x, pt.y - (dockedPump.y - 16)) < 68 ||
+            Math.hypot(pt.x - v.x, pt.y - (v.y - 16)) < 60)
+        ) {
+          this.input.mouseRotate = true;
+          return;
+        }
+
+        // Otherwise click-to-move vehicle toward target coordinate
+        v.pointerTarget = { x: pt.x, y: pt.y };
+      });
+
+      const stopMouseRotate = () => {
+        this.input.mouseRotate = false;
+      };
+      global.addEventListener('pointerup', stopMouseRotate);
+      global.addEventListener('pointercancel', stopMouseRotate);
+
+      this.canvas.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        this.input[inputKey] = true;
-        el.classList.add('active');
+      });
+
+      this.canvas.addEventListener(
+        'wheel',
+        (e) => {
+          if (this.mode !== 'playing') return;
+          e.preventDefault();
+          if (this.state.vehicle.dockedPumpId) {
+            this.input.wheelRotateTimer = 0.24;
+          }
+        },
+        { passive: false }
+      );
+    }
+
+    _bindResize() {
+      global.addEventListener('resize', () => {
+        this.renderer.resize();
+      });
+    }
+
+    step(dt) {
+      const safeDt = Math.min(dt || 0, 0.05);
+      this.renderer.updateEffects(this.level.config, safeDt);
+
+      if (this.mode !== 'playing') {
+        return;
+      }
+
+      this.state.time += safeDt;
+      this.state.elapsed += safeDt;
+
+      if (this.input.wheelRotateTimer > 0) {
+        this.input.wheelRotateTimer = Math.max(0, this.input.wheelRotateTimer - safeDt);
+      }
+
+      const combinedInput = {
+        left: this.input.left,
+        right: this.input.right,
+        up: this.input.up,
+        down: this.input.down,
+        rotate: this.input.rotate || this.input.mouseRotate || this.input.wheelRotateTimer > 0,
+        rotateCW: this.input.rotateCW,
+        rotateCCW: this.input.rotateCCW
       };
-      const release = () => {
-        this.input[inputKey] = false;
-        el.classList.remove('active');
-      };
-      el.addEventListener('pointerdown', activate);
-      el.addEventListener('pointerup', release);
-      el.addEventListener('pointerleave', release);
-      el.addEventListener('pointercancel', release);
-    }
 
-    _toggleAudio() {
-      const enabled = MA.audio.toggle();
-      this.ui.updateAudioButtons(enabled);
-    }
+      MA.physics.stepVehicle(this.level.config, this.state, combinedInput, safeDt);
+      MA.physics.stepParcels(this.level.config, this.state, safeDt);
+      MA.physics.stepRunoffZones(this.level.config, this.state, safeDt);
 
-    _updateCamera(lerpFactor) {
-      const v = this.state.vehicle;
-      const targetX = Math.max(0, v.x - this.renderer.width * 0.3);
-      const targetY = v.y - this.renderer.height * 0.56;
-      const clampedY = Math.max(-140, Math.min(220, targetY));
-
-      this.state.camera.x += (targetX - this.state.camera.x) * lerpFactor;
-      this.state.camera.y += (clampedY - this.state.camera.y) * lerpFactor;
-    }
-
-    _checkContextualTips() {
-      const tips = this.runtimeLevel.config.tips || [];
-      const vx = this.state.vehicle.x;
-      for (let i = 0; i < tips.length; i++) {
-        const tip = tips[i];
-        if (!this.runtimeLevel.triggeredTips.has(i) && vx >= tip.x) {
-          this.runtimeLevel.triggeredTips.add(i);
-          this.ui.showBanner(tip.text, 4800);
+      // Update splash/spray particles
+      for (let i = this.state.particles.length - 1; i >= 0; i--) {
+        const pt = this.state.particles[i];
+        pt.x += pt.vx * safeDt;
+        pt.y += pt.vy * safeDt;
+        pt.vy += 320 * safeDt;
+        pt.life -= safeDt;
+        if (pt.life <= 0) {
+          this.state.particles.splice(i, 1);
         }
       }
-    }
 
-    _stepParticles(dt) {
-      const list = this.state.particles;
-      for (let i = list.length - 1; i >= 0; i--) {
-        const p = list[i];
-        p.life -= dt;
-        if (p.life <= 0) {
-          list.splice(i, 1);
-          continue;
+      // Dynamic tips & event banners
+      if (this.state.lastEvent) {
+        const ev = this.state.lastEvent;
+        this.state.lastEvent = null;
+        if (ev.kind === 'reversal') {
+          this.ui.setBanner(ev.message, 'reversal');
+        } else if (ev.kind === 'runoffHit') {
+          this.ui.setBanner(ev.message, 'danger');
+        } else {
+          this.ui.setBanner(ev.message);
         }
-        p.vy += 420 * dt;
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
+      } else if (
+        this.state.parcelsLifted >= 1 &&
+        !this.level.triggeredTips.has('lifted1')
+      ) {
+        const tip = this.level.config.tips.find((t) => t.trigger === 'lifted1');
+        if (tip) {
+          this.level.triggeredTips.add('lifted1');
+          this.ui.setBanner(tip.text);
+        }
+      } else if (
+        this.state.reversalsTriggered >= 1 &&
+        !this.level.triggeredTips.has('reversal')
+      ) {
+        const tip = this.level.config.tips.find((t) => t.trigger === 'reversal');
+        if (tip) {
+          this.level.triggeredTips.add('reversal');
+          this.ui.setBanner(tip.text, 'reversal');
+        }
+      }
+
+      if (MA.audio) {
+        const spdRatio = Math.min(1, Math.hypot(this.state.vehicle.vx, this.state.vehicle.vy) / 295);
+        const rotating = combinedInput.rotate || combinedInput.rotateCW || combinedInput.rotateCCW;
+        MA.audio.updateTelemetry(spdRatio, rotating);
+      }
+
+      this.ui.updateHud(this.level.config, this.state);
+
+      // Check Win Condition (all upper cisterns filled)
+      if (MA.physics.areAllCisternsFilled(this.state)) {
+        const timeBonus = Math.max(0, Math.round((this.level.config.parTimeSec - this.state.elapsed) * 18));
+        this.state.score += 500 + timeBonus;
+        this.totalCampaignScore += this.state.score;
+        if (MA.audio) {
+          MA.audio.setGameplayState(false, this.level.config.rainIntensity);
+          MA.audio.playVictory();
+        }
+        if (this.currentLevelId >= 2) {
+          this.mode = 'victory';
+          this.ui.showVictory(this.totalCampaignScore, this.state);
+        } else {
+          this.mode = 'complete';
+          this.ui.showComplete(this.level.config, this.state);
+        }
+        return;
+      }
+
+      // Check Lose Conditions (runoff hull failure or 100% basin overflow)
+      if (this.state.vehicle.hullIntegrity <= 0) {
+        this._triggerGameOver('Hull damaged beyond repair by overflowing monsoon runoff.');
+      } else if (this.state.runoffOverflowPct >= 100) {
+        this._triggerGameOver('Hillside sluice basin overflowed (100% monsoon runoff).');
       }
     }
 
-    _handleLevelCompletion() {
-      const lvl = this.runtimeLevel.config;
-      const v = this.state.vehicle;
-      const distM = Math.round((lvl.finishX - this.state.startX) / MA.CONSTANTS.PX_PER_METER);
-      const conditionBonus = Math.round(v.condition * 5);
-      const timeBonus = Math.max(0, Math.round((lvl.parTimeSec - this.state.elapsed) * 12));
-      const totalScore = this.state.score + distM * 2 + conditionBonus + timeBonus;
-
-      const prev = this.progress[lvl.id];
-      this.progress[lvl.id] = {
-        completed: true,
-        bestScore: Math.max(prev ? prev.bestScore : 0, totalScore),
-        bestTime: prev ? Math.min(prev.bestTime, this.state.elapsed) : this.state.elapsed
-      };
-      this._saveProgress();
-
-      this._clearInputs();
-      MA.audio.setGameplayState(false, lvl.rainIntensity);
-      MA.audio.playVictory();
-
-      if (lvl.id === 3) {
-        this.mode = 'victory';
-        const campaignTotal = [1, 2, 3].reduce(
-          (sum, id) => sum + (this.progress[id] ? this.progress[id].bestScore : 0),
-          0
-        );
-        this.ui.showVictory({
-          finalLevelScore: totalScore,
-          totalCampaignScore: campaignTotal,
-          time: this.state.elapsed,
-          condition: Math.round(v.condition)
-        });
-      } else {
-        this.mode = 'complete';
-        this.ui.showLevelComplete(lvl, {
-          totalScore,
-          time: this.state.elapsed,
-          conditionBonus,
-          collected: this.state.collectedCount,
-          totalItems: this.state.collectibles.length
-        });
-      }
-    }
-
-    _handleGameOver(reason) {
-      const lvl = this.runtimeLevel.config;
-      const v = this.state.vehicle;
-      const distM = Math.max(0, Math.round((v.x - this.state.startX) / MA.CONSTANTS.PX_PER_METER));
-
+    _triggerGameOver(reason) {
       this.mode = 'gameover';
       this._clearInputs();
-      MA.audio.setGameplayState(false, lvl.rainIntensity);
-      MA.audio.playGameOver();
-
-      this.ui.showGameOver(reason, {
-        distanceM: distM,
-        score: this.state.score + distM * 2,
-        time: this.state.elapsed,
-        levelCode: lvl.code
-      });
+      if (MA.audio) {
+        MA.audio.setGameplayState(false, this.level.config.rainIntensity);
+        MA.audio.playGameOver();
+      }
+      this.ui.showGameOver(reason, this.state);
     }
 
-    _loop(timestamp) {
-      if (!this.lastFrameTs) this.lastFrameTs = timestamp;
-      const rawDt = (timestamp - this.lastFrameTs) / 1000;
-      this.lastFrameTs = timestamp;
-      const dt = Math.min(0.033, Math.max(0.001, rawDt));
+    startLoop() {
+      const tick = (ts) => {
+        if (!this._lastTs) this._lastTs = ts;
+        const dt = (ts - this._lastTs) / 1000;
+        this._lastTs = ts;
 
-      if (this.mode === 'menu') {
-        // Gentle ambient wave motion behind main menu
-        this.state.time += dt;
-        MA.physics.stepFloatingBodies(this.runtimeLevel.config, this.state, dt);
-      } else if (this.mode === 'playing') {
-        this.state.time += dt;
-        this.state.elapsed += dt;
+        this.step(dt);
+        this.renderer.render(this.level.config, this.state);
 
-        // Two sub-steps for stable suspension & Archimedes buoyancy
-        const subDt = dt * 0.5;
-        for (let s = 0; s < 2; s++) {
-          MA.physics.stepFloatingBodies(this.runtimeLevel.config, this.state, subDt);
-          MA.physics.stepVehicle(this.runtimeLevel.config, this.state, this.input, subDt);
-        }
+        this._rafId = global.requestAnimationFrame(tick);
+      };
 
-        this._stepParticles(dt);
-        this._updateCamera(Math.min(1, dt * 7.5));
-        this._checkContextualTips();
-        this.ui.updateHUD(this.runtimeLevel.config, this.state);
-
-        const v = this.state.vehicle;
-        const speedRatio = Math.min(1, Math.hypot(v.vx, v.vy) / 360);
-        MA.audio.updateTelemetry(speedRatio, v.submergedRatio, v.surgeActive);
-
-        // Check End Conditions
-        if (v.condition <= 0) {
-          this._handleGameOver('Vehicle hull and suspension condition failed.');
-        } else if (v.capsizeTimer > 3.2) {
-          this._handleGameOver('Rover capsized in floodwaters.');
-        } else if (v.x >= this.runtimeLevel.config.finishX) {
-          this._handleLevelCompletion();
-        }
-      }
-
-      this.renderer.render(this.runtimeLevel.config, this.state, dt);
-      global.requestAnimationFrame((ts) => this._loop(ts));
+      this._rafId = global.requestAnimationFrame(tick);
     }
   }
 
-  global.addEventListener('DOMContentLoaded', () => {
-    MA.app = new MonsoonGameApp();
-  });
+  MA.MonsoonGameApp = MonsoonGameApp;
+
+  if (global.document && !global.__MA_DISABLE_AUTOSTART__) {
+    global.document.addEventListener('DOMContentLoaded', () => {
+      const app = new MonsoonGameApp(global.document);
+      global.__monsoonApp = app;
+      app.startLoop();
+    });
+  }
 })(window);
