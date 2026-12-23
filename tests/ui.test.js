@@ -1,160 +1,148 @@
-/* tests/ui.test.js — Zero-dependency DOM, asset, and game-state lifecycle checks */
 'use strict';
 
-const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 
-const root = path.resolve(__dirname, '..');
-const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-
-// 1. Verify all linked assets exist on disk
-const assetRefs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
-for (const rel of assetRefs) {
-  assert(fs.existsSync(path.join(root, rel)), `Missing asset referenced in index.html: ${rel}`);
-}
-
-// 2. Verify every getElementById reference exists in index.html
-const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
-const uiAndMain =
-  fs.readFileSync(path.join(root, 'js/ui.js'), 'utf8') +
-  '\n' +
-  fs.readFileSync(path.join(root, 'js/main.js'), 'utf8');
-const refs = [...uiAndMain.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
-const missing = refs.filter((r) => !ids.has(r));
-assert.strictEqual(missing.length, 0, `Missing HTML IDs: ${missing.join(', ')}`);
-
-// 3. Mock minimal DOM & test state transitions
-function makeClassList() {
-  const set = new Set(['hidden']);
-  return {
-    add: (c) => set.add(c),
-    remove: (c) => set.delete(c),
-    toggle: (c, force) =>
-      force === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : force ? set.add(c) : set.delete(c),
-    contains: (c) => set.has(c)
-  };
-}
-
-const noop = () => {};
-const ctxMock = new Proxy(
-  {
-    createLinearGradient: () => ({ addColorStop: noop }),
-    measureText: () => ({ width: 20 })
-  },
-  {
-    get(target, prop) {
-      return prop in target ? target[prop] : noop;
-    }
-  }
-);
-
-const elements = {};
-function makeElement(id) {
-  const listeners = {};
+function makeMockElement(id) {
+  const classes = new Set();
   return {
     id,
     textContent: '',
-    innerHTML: '',
     style: {},
-    classList: makeClassList(),
-    getContext: () => ctxMock,
-    addEventListener: (ev, fn) => {
-      listeners[ev] = listeners[ev] || [];
-      listeners[ev].push(fn);
+    attributes: {},
+    classList: {
+      add(c) {
+        classes.add(c);
+      },
+      remove(c) {
+        classes.delete(c);
+      },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classes.has(c)) classes.delete(c);
+          else classes.add(c);
+        } else if (force) {
+          classes.add(c);
+        } else {
+          classes.delete(c);
+        }
+      },
+      contains(c) {
+        return classes.has(c);
+      }
     },
-    click: () => (listeners.click || []).forEach((fn) => fn({ preventDefault: noop })),
-    querySelector: () => makeElement(`${id}_child`),
-    appendChild: noop
+    setAttribute(k, v) {
+      this.attributes[k] = String(v);
+    }
   };
 }
-for (const id of ids) elements[id] = makeElement(id);
 
-const docListeners = {};
-const winListeners = {};
-let rafCallback = null;
+// 1. Validate index.html contains required G0751 UI IDs and strictly 2 level cards
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const requiredIds = [
+  'game-canvas',
+  'hud-overlay',
+  'hud-level-code',
+  'hud-level-name',
+  'hud-cisterns-text',
+  'hud-reversal-pill',
+  'hud-activation-text',
+  'hud-hull-bar',
+  'hud-hull-text',
+  'hud-overflow-bar',
+  'hud-overflow-text',
+  'hud-rpm-text',
+  'hud-timer-text',
+  'hud-score-text',
+  'hud-banner',
+  'hud-banner-text',
+  'btn-audio',
+  'btn-restart',
+  'btn-pause',
+  'btn-drive-left',
+  'btn-drive-right',
+  'btn-climb-up',
+  'btn-climb-down',
+  'btn-rotate-ccw',
+  'btn-rotate-cw',
+  'screen-menu',
+  'screen-levels',
+  'screen-instructions',
+  'screen-pause',
+  'screen-complete',
+  'screen-gameover',
+  'screen-victory'
+];
 
-const sandbox = {
-  console,
-  Math,
-  Set,
-  localStorage: {
-    _data: {},
-    getItem(k) { return this._data[k] || null; },
-    setItem(k, v) { this._data[k] = v; }
-  },
-  innerWidth: 1280,
-  innerHeight: 720,
-  devicePixelRatio: 1,
-  addEventListener: (ev, fn) => {
-    winListeners[ev] = winListeners[ev] || [];
-    winListeners[ev].push(fn);
-  },
-  requestAnimationFrame: (fn) => { rafCallback = fn; },
-  setTimeout: () => 1,
-  clearTimeout: noop,
-  setInterval: () => 1,
-  document: {
-    hidden: false,
-    getElementById: (id) => elements[id],
-    createElement: (tag) => makeElement(tag),
-    addEventListener: (ev, fn) => {
-      docListeners[ev] = docListeners[ev] || [];
-      docListeners[ev].push(fn);
-    }
-  }
-};
-sandbox.window = sandbox;
-
-for (const file of ['js/levels.js', 'js/audio.js', 'js/physics.js', 'js/renderer.js', 'js/ui.js', 'js/main.js']) {
-  vm.runInNewContext(fs.readFileSync(path.join(root, file), 'utf8'), sandbox, { filename: file });
+for (const id of requiredIds) {
+  assert.ok(html.includes(`id="${id}"`), `Missing element id="${id}" in index.html`);
 }
 
-(winListeners.DOMContentLoaded || []).forEach((fn) => fn());
-const app = sandbox.MA.app;
-assert(app, 'MA.app failed to initialize');
+const levelCardMatches = html.match(/class="level-card"/g) || [];
+assert.strictEqual(levelCardMatches.length, 2, 'Stage Select should render strictly 2 stages');
 
-elements.btnInstructions.click();
-assert(!elements.screenInstructions.classList.contains('hidden'), 'Instructions failed to open');
-elements.btnBackFromInstructions.click();
+// 2. Validate MA.UIManager telemetry & reversal countdown highlight
+const elements = {};
+for (const id of requiredIds.concat([
+  'complete-title',
+  'complete-summary',
+  'complete-time',
+  'complete-reversals',
+  'complete-score',
+  'gameover-reason',
+  'gameover-parcels',
+  'gameover-activations',
+  'gameover-score',
+  'victory-score',
+  'victory-reversals',
+  'victory-time'
+])) {
+  elements[id] = makeMockElement(id);
+}
 
-elements.btnLevelSelect.click();
-assert(!elements.screenLevelSelect.classList.contains('hidden'), 'Level Select failed to open');
-elements.btnBackFromLevels.click();
+const mockDoc = {
+  getElementById(id) {
+    return elements[id] || null;
+  }
+};
 
-elements.btnStartGame.click();
-assert.strictEqual(app.mode, 'playing');
-assert.strictEqual(app.currentLevelId, 1);
+const sandbox = { console, document: mockDoc };
+sandbox.window = sandbox;
+const uiCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'ui.js'), 'utf8');
+vm.runInNewContext(uiCode, sandbox, { filename: 'js/ui.js' });
 
-for (let f = 1; f <= 15; f++) rafCallback(f * 16.6);
+const ui = new sandbox.MA.UIManager(mockDoc);
+assert.strictEqual(sandbox.MA.formatTime(125), '02:05');
 
-// Verify visibilitychange auto-pause
-sandbox.document.hidden = true;
-(docListeners.visibilitychange || []).forEach((fn) => fn());
-assert.strictEqual(app.mode, 'paused', 'Tab hide should auto-pause active gameplay');
-sandbox.document.hidden = false;
+ui.showScreen('playing');
+assert.strictEqual(elements['hud-overlay'].classList.contains('hidden'), false);
+assert.strictEqual(elements['screen-menu'].classList.contains('hidden'), true);
 
-elements.btnResumeGame.click();
-assert.strictEqual(app.mode, 'playing');
+ui.updateHud(
+  { code: 'STAGE 2', name: 'SURGING TERRACE SLUICES' },
+  {
+    elapsed: 64,
+    score: 1450,
+    activationCount: 2,
+    runoffOverflowPct: 75,
+    vehicle: { hullIntegrity: 50, spinRpm: 85 },
+    cisterns: [
+      { filled: 3, capacity: 3 },
+      { filled: 1, capacity: 3 }
+    ]
+  }
+);
 
-elements.btnRestartHud.click();
-assert.strictEqual(app.mode, 'playing');
-assert.strictEqual(app.state.elapsed, 0);
+assert.strictEqual(elements['hud-cisterns-text'].textContent, '4 / 6');
+assert.strictEqual(elements['hud-activation-text'].textContent, '#2 · NEXT REVERSES!');
+assert.strictEqual(elements['hud-reversal-pill'].classList.contains('warning-next'), true);
+assert.strictEqual(elements['hud-hull-text'].textContent, '50%');
+assert.strictEqual(elements['hud-overflow-text'].textContent, '75%');
+assert.strictEqual(elements['hud-overflow-bar'].classList.contains('critical'), true);
+assert.strictEqual(elements['hud-rpm-text'].textContent, '85 RPM');
+assert.strictEqual(elements['hud-timer-text'].textContent, '01:04');
+assert.strictEqual(elements['hud-score-text'].textContent, '1450');
 
-app.startLevel(2);
-app._handleLevelCompletion();
-assert.strictEqual(app.mode, 'complete');
-
-elements.btnNextLevel.click();
-assert.strictEqual(app.currentLevelId, 3);
-app._handleLevelCompletion();
-assert.strictEqual(app.mode, 'victory');
-
-app.startLevel(1);
-app._handleGameOver('Test failure');
-assert.strictEqual(app.mode, 'gameover');
-elements.btnRetryLevel.click();
-assert.strictEqual(app.mode, 'playing');
-
-console.log(`PASS UI lifecycle (${assetRefs.length} assets, ${refs.length} DOM refs, all transitions verified)`);
+console.log('ui.test.js passed (G0751 HUD & 2-stage UI OK)');

@@ -1,126 +1,155 @@
-/* tests/physics.test.js — Zero-dependency syntax, buoyancy, and 3-level playthrough checks */
 'use strict';
 
-const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 
-const root = path.resolve(__dirname, '..');
-const sandbox = { window: {}, console };
-sandbox.window = sandbox;
-
-function loadScript(relPath) {
-  const code = fs.readFileSync(path.join(root, relPath), 'utf8');
-  vm.runInNewContext(code, sandbox, { filename: relPath });
-}
-
-// 1. Parse every JS source file
-const jsFiles = [
-  'js/levels.js',
-  'js/audio.js',
-  'js/physics.js',
-  'js/renderer.js',
-  'js/ui.js',
-  'js/main.js'
-];
-for (const file of jsFiles) {
-  new vm.Script(fs.readFileSync(path.join(root, file), 'utf8'), { filename: file });
-}
-
-loadScript('js/levels.js');
-loadScript('js/physics.js');
-
-const MA = sandbox.MA;
-assert.strictEqual(MA.levels.ALL.length, 3, 'Must contain exactly 3 playable levels');
-
-// 2. Simulate completing all 3 levels end-to-end
-for (const lvlId of [1, 2, 3]) {
-  const rt = MA.levels.buildRuntimeLevel(lvlId);
-  const v = MA.physics.createVehicle(rt.startX, rt.startY);
-  const state = {
-    time: 0,
-    elapsed: 0,
-    startX: rt.startX,
-    vehicle: v,
-    staticObstacles: rt.staticObstacles,
-    floatingObstacles: rt.floatingObstacles,
-    floatingPlatforms: rt.floatingPlatforms,
-    collectibles: rt.collectibles,
-    particles: [],
-    score: 0,
-    collectedCount: 0
-  };
-
-  let reachedFinish = false;
-  let maxDepth = 0;
-  let maxBuoyancy = 0;
-  const dt = 1 / 60;
-
-  for (let step = 0; step < 120 * 60; step++) {
-    state.time += dt;
-    state.elapsed += dt;
-
-    const input = {
-      left: false,
-      right: true,
-      tiltUp: Math.sin(v.angle) > 0.18,
-      tiltDown: Math.sin(v.angle) < -0.18,
-      surge: v.inWater && (v.waterDepthMeters > 1.2 || v.currentForceX < -50) && v.energy > 12
-    };
-
-    const subDt = dt * 0.5;
-    for (let s = 0; s < 2; s++) {
-      MA.physics.stepFloatingBodies(rt.config, state, subDt);
-      MA.physics.stepVehicle(rt.config, state, input, subDt);
-    }
-
-    assert(Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.angle), `NaN state in level ${lvlId}`);
-    maxDepth = Math.max(maxDepth, v.waterDepthMeters);
-    maxBuoyancy = Math.max(maxBuoyancy, v.buoyancyPct);
-
-    assert(v.condition > 0, `Vehicle disabled in level ${lvlId} at x=${v.x.toFixed(1)}`);
-    assert(v.capsizeTimer <= 3.2, `Vehicle capsized in level ${lvlId} at x=${v.x.toFixed(1)}`);
-
-    if (v.x >= rt.config.finishX) {
-      reachedFinish = true;
-      break;
-    }
+function loadGameModules() {
+  const sandbox = { console, Math };
+  sandbox.window = sandbox;
+  for (const file of ['levels.js', 'physics.js']) {
+    const code = fs.readFileSync(path.join(__dirname, '..', 'js', file), 'utf8');
+    vm.runInNewContext(code, sandbox, { filename: `js/${file}` });
   }
-
-  assert(reachedFinish, `Level ${lvlId} did not reach finishX=${rt.config.finishX}`);
-  assert(maxBuoyancy > 0, `Level ${lvlId} did not exercise buoyancy`);
-  console.log(
-    `PASS Level ${lvlId} (${rt.config.name}): time=${state.elapsed.toFixed(1)}s, ` +
-      `maxDepth=${maxDepth.toFixed(2)}m, maxBuoyancy=${maxBuoyancy}%, cond=${v.condition.toFixed(1)}%`
-  );
+  return sandbox.MA;
 }
 
-// 3. Verify reverse driving & braking
+function makeState(MA, levelId) {
+  const level = MA.levels.buildRuntimeLevel(levelId);
+  return {
+    level,
+    state: {
+      time: 0,
+      elapsed: 0,
+      paused: false,
+      vehicle: MA.physics.createVehicle(level.startX, level.startY),
+      conveyors: level.conveyors.map((c) => ({ ...c })),
+      pumps: level.pumps.map((p) => ({ ...p })),
+      cisterns: level.cisterns.map((c) => ({ ...c })),
+      runoffZones: level.runoffZones.map((r) => ({ ...r })),
+      parcels: level.initialParcels.map((p) => ({ ...p })),
+      particles: [],
+      activationCount: 0,
+      reversalsTriggered: 0,
+      parcelsLifted: 0,
+      runoffOverflowPct: 0,
+      spawnTimer: 0,
+      feederIndex: 0,
+      nextParcelId: 20,
+      score: 0,
+      lastEvent: null
+    }
+  };
+}
+
+const MA = loadGameModules();
+const { physics } = MA;
+
+// 1. Test initial vehicle creation
 {
-  const rt = MA.levels.buildRuntimeLevel(1);
-  const v = MA.physics.createVehicle(500, MA.physics.getTerrainY(rt.config, 500) - 40);
-  const state = {
-    time: 0,
-    startX: 180,
-    vehicle: v,
-    staticObstacles: [],
-    floatingObstacles: [],
-    floatingPlatforms: [],
-    collectibles: [],
-    particles: [],
-    score: 0,
-    collectedCount: 0
-  };
-
-  for (let i = 0; i < 90; i++) {
-    MA.physics.stepVehicle(
-      rt.config,
-      state,
-      { left: true, right: false, tiltUp: false, tiltDown: false, surge: false },
-      1 / 60
-    );
-  }
-  assert(v.x < 480, `Expected reverse movement below 480, got ${v.x.toFixed(1)}`);
-  console.log(`PASS Reverse control: moved from 500 to ${v.x.toFixed(1)}`);
+  const v = physics.createVehicle(520, 590);
+  assert.strictEqual(v.x, 520);
+  assert.strictEqual(v.y, 590);
+  assert.strictEqual(v.hullIntegrity, 100);
+  assert.strictEqual(v.dockedPumpId, null);
 }
+
+// 2. Test every-3rd-activation conveyor reversal mechanic directly
+{
+  const { state } = makeState(MA, 2);
+  const pLowerWest = state.pumps.find((p) => p.id === 'p2_l1');
+  const cLowerWest = state.conveyors.find((c) => c.id === 'c2_l1');
+  const cMid = state.conveyors.find((c) => c.id === 'c2_mid');
+  const initDirL = cLowerWest.dir;
+  const initDirM = cMid.dir;
+
+  const r1 = physics.applyPumpActivation(state, pLowerWest);
+  assert.strictEqual(r1.activationCount, 1);
+  assert.strictEqual(r1.reversed, false);
+  assert.strictEqual(cLowerWest.dir, initDirL);
+
+  const r2 = physics.applyPumpActivation(state, pLowerWest);
+  assert.strictEqual(r2.activationCount, 2);
+  assert.strictEqual(r2.reversed, false);
+  assert.strictEqual(cLowerWest.dir, initDirL);
+
+  const r3 = physics.applyPumpActivation(state, pLowerWest);
+  assert.strictEqual(r3.activationCount, 3);
+  assert.strictEqual(r3.reversed, true);
+  assert.strictEqual(cLowerWest.dir, -initDirL, '3rd activation must reverse lower conveyor');
+  assert.strictEqual(cMid.dir, -initDirM, '3rd activation must reverse middle conveyor');
+  assert.strictEqual(state.reversalsTriggered, 1);
+}
+
+// 3. Test rotate-driven vehicle docking, lifting parcel, and ramp climbing on Stage 1
+{
+  const { level, state } = makeState(MA, 1);
+  const cfg = level.config;
+
+  // Drive right from startX=520 to p1_lower (x=660): 140px at 295px/s => 16 steps * 0.03s (~141.6px)
+  for (let i = 0; i < 16; i++) {
+    state.time += 0.03;
+    physics.stepVehicle(cfg, state, { right: true }, 0.03);
+    physics.stepParcels(cfg, state, 0.03);
+  }
+  assert.strictEqual(state.vehicle.dockedPumpId, 'p1_lower', 'Vehicle should dock at p1_lower');
+
+  // Wait briefly for feeder parcel (x=420 -> x>=615 at 82px/s takes ~2.4s) then rotate screw
+  for (let i = 0; i < 66; i++) {
+    state.time += 0.03;
+    physics.stepVehicle(cfg, state, {}, 0.03);
+    physics.stepParcels(cfg, state, 0.03);
+  }
+  for (let i = 0; i < 35; i++) {
+    state.time += 0.03;
+    physics.stepVehicle(cfg, state, { rotateCW: true }, 0.03);
+    physics.stepParcels(cfg, state, 0.03);
+  }
+  assert.ok(state.activationCount >= 1, 'Rotating while docked should increment activationCount');
+  assert.ok(state.parcelsLifted >= 1, 'Docked pump activation should lift conveyor parcel');
+
+  // Drive left to ramp (x=190, y=590) and latch climb up onto middle terrace (y=410)
+  let climbing = false;
+  for (let i = 0; i < 110; i++) {
+    state.time += 0.03;
+    if (!climbing && state.vehicle.x <= 215) {
+      climbing = true;
+    }
+    physics.stepVehicle(cfg, state, climbing ? { up: true } : { left: true }, 0.03);
+  }
+  assert.ok(state.vehicle.y <= 435, `Vehicle should climb ramp onto upper terrace (y=${state.vehicle.y})`);
+}
+
+// 4. Test overflowing monsoon runoff sprite collision damage in Stage 2
+{
+  const { level, state } = makeState(MA, 2);
+  const cfg = level.config;
+  const roWest = state.runoffZones.find((r) => r.id === 'ro_west');
+
+  // Set simulation time inside active surge window for ro_west (cycleOffset=1.0, idle=4.5, warn=1.6, active=2.3)
+  state.time = 6.5;
+  state.vehicle.x = roWest.x;
+  state.vehicle.y = 605;
+  physics.stepRunoffZones(cfg, state, 0.03);
+
+  assert.strictEqual(roWest.phaseState, 'active');
+  assert.strictEqual(state.vehicle.hullIntegrity, 75, 'Active runoff collision should deal 25% damage');
+  assert.strictEqual(state.lastEvent.kind, 'runoffHit');
+}
+
+// 5. Test Win Condition helper (both stages)
+{
+  const { state: s1 } = makeState(MA, 1);
+  assert.strictEqual(physics.areAllCisternsFilled(s1), false);
+  s1.cisterns[0].filled = s1.cisterns[0].capacity;
+  assert.strictEqual(physics.areAllCisternsFilled(s1), true);
+
+  const { state: s2 } = makeState(MA, 2);
+  s2.cisterns[0].filled = s2.cisterns[0].capacity;
+  assert.strictEqual(physics.areAllCisternsFilled(s2), false, 'Stage 2 needs both cisterns full');
+  s2.cisterns[1].filled = s2.cisterns[1].capacity;
+  assert.strictEqual(physics.areAllCisternsFilled(s2), true);
+}
+
+console.log('physics.test.js passed (G0751 mechanics & collisions OK)');
