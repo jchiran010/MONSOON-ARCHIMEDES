@@ -1,10 +1,10 @@
 {
   "name": "monsoon-archimedes",
-  "version": "1.0.0",
-  "description": "Monsoon Archimedes — 2D amphibious vehicle adventure game powered by Archimedes buoyancy physics",
+  "version": "2.0.0",
+  "description": "Monsoon Archimedes (G0751) — Single-screen 2D terrace-sluice Archimedes rotate-driven vehicle puzzle",
   "private": true,
   "scripts": {
-    "test": "node tests/physics.test.js && node tests/ui.test.js"
+    "test": "node tests/physics.test.js && node tests/ui.test.js && node tests/levels.test.js && node tests/audio.test.js"
   },
   "license": "MIT"
 }

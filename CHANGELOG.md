@@ -1,9 +1,9 @@
 # Changelog
 
-## v1.0.0 — Initial Release & Polish
-
-- **Core Engine & Physics**: Implemented dual-wheel spring-damper suspension, 5-station Archimedes buoyancy, hydrodynamic drag, water currents, and bidirectional floating platform/obstacle interactions.
-- **Three Playable Levels**: Built `Rainy Roads` (Level 1), `Flooded Village` (Level 2), and `Monsoon Survival` (Level 3).
-- **Audio & Visuals**: Added procedural Web Audio rain ambience, pentatonic soundtrack, dynamic engine/water audio, parallax monsoon scenery, waterline displacement ripples, and Hydro Surge pontoon glow.
-- **Accessibility & Input Safety**: Added keyboard `:focus-visible` outlines, dialog ARIA roles, `touch-action: none` mobile controls, and automatic input clearing / auto-pause on tab hide or window blur.
-- **Testing & CI**: Added zero-dependency Node physics and UI verification tests (`npm test`) and GitHub Actions CI + GitHub Pages configuration (`.nojekyll`, `manifest.webmanifest`).
+## v2.0.0 — G0751: Monsoon Archimedes Alignment
+- Rebuilt level architecture into **2 distinct single-screen stages** (`STAGE 1: CALM PADDY SLUICES` and `STAGE 2: SURGING TERRACE SLUICES`) in a scaled `1280×720` logical playfield (`js/levels.js`).
+- Implemented the **terrace-sluice Archimedes (rotate-driven vehicle)** mechanic in `js/physics.js`: driving along terraces, climbing stone ramps, docking at screw-pump nodes, and rotating helical screws to lift water parcels upward.
+- Added the **every-3rd-activation conveyor reversal** rule (`activationCount % 3 === 0` flips `pump.adjacentConveyors`).
+- Added **overflowing monsoon runoff sprite collisions** with idle → warning → active surge cycles, hull integrity damage, and basin drain overflow (`runoffOverflowPct`).
+- Rebuilt `js/renderer.js`, `js/audio.js`, `js/ui.js`, `js/main.js`, `index.html`, and CSS for G0751 keyboard + mouse input (click-to-move, hold-to-rotate, mouse wheel) and instant restart (`R`).
+- Rewrote `tests/levels.test.js`, `tests/physics.test.js`, `tests/ui.test.js`, and `tests/audio.test.js` for 100% G0751 coverage.
