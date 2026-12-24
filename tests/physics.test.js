@@ -87,7 +87,7 @@ const { physics } = MA;
   const { level, state } = makeState(MA, 1);
   const cfg = level.config;
 
-  // Drive right from startX=520 to p1_lower (x=660): 140px at 295px/s => 16 steps * 0.03s (~141.6px)
+  // Drive right from startX=520 to p1_lower (x=660)
   for (let i = 0; i < 16; i++) {
     state.time += 0.03;
     physics.stepVehicle(cfg, state, { right: true }, 0.03);
@@ -95,7 +95,6 @@ const { physics } = MA;
   }
   assert.strictEqual(state.vehicle.dockedPumpId, 'p1_lower', 'Vehicle should dock at p1_lower');
 
-  // Wait briefly for feeder parcel (x=420 -> x>=615 at 82px/s takes ~2.4s) then rotate screw
   for (let i = 0; i < 66; i++) {
     state.time += 0.03;
     physics.stepVehicle(cfg, state, {}, 0.03);
@@ -127,7 +126,6 @@ const { physics } = MA;
   const cfg = level.config;
   const roWest = state.runoffZones.find((r) => r.id === 'ro_west');
 
-  // Set simulation time inside active surge window for ro_west (cycleOffset=1.0, idle=4.5, warn=1.6, active=2.3)
   state.time = 6.5;
   state.vehicle.x = roWest.x;
   state.vehicle.y = 605;
@@ -138,7 +136,33 @@ const { physics } = MA;
   assert.strictEqual(state.lastEvent.kind, 'runoffHit');
 }
 
-// 5. Test Win Condition helper (both stages)
+// 5. Test 3-terrace pointer navigation on Stage 3 and dual-feeder spawning on Stage 4
+{
+  const { level: l3, state: s3 } = makeState(MA, 3);
+  s3.vehicle.pointerTarget = { x: 265, y: 475 };
+  for (let i = 0; i < 120; i++) {
+    s3.time += 0.03;
+    physics.stepVehicle(l3.config, s3, {}, 0.03);
+  }
+  assert.ok(Math.abs(s3.vehicle.y - 475) < 12, `Stage 3 should reach middle terrace (y=${s3.vehicle.y})`);
+
+  s3.vehicle.pointerTarget = { x: 990, y: 330 };
+  for (let i = 0; i < 155; i++) {
+    s3.time += 0.03;
+    physics.stepVehicle(l3.config, s3, {}, 0.03);
+  }
+  assert.ok(s3.vehicle.y <= 345, `Stage 3 should reach 3rd upper terrace (y=${s3.vehicle.y})`);
+
+  const { level: l4, state: s4 } = makeState(MA, 4);
+  const initialCount = s4.parcels.length;
+  s4.spawnTimer = l4.config.parcelSpawnInterval;
+  physics.stepParcels(l4.config, s4, 0.03);
+  s4.spawnTimer = l4.config.parcelSpawnInterval;
+  physics.stepParcels(l4.config, s4, 0.03);
+  assert.strictEqual(s4.parcels.length, initialCount + 2, 'Stage 4 dual feeders should spawn on both springs');
+}
+
+// 6. Test Win Condition helper across single & multi-cistern stages (Stages 1, 2, 5)
 {
   const { state: s1 } = makeState(MA, 1);
   assert.strictEqual(physics.areAllCisternsFilled(s1), false);
@@ -150,6 +174,13 @@ const { physics } = MA;
   assert.strictEqual(physics.areAllCisternsFilled(s2), false, 'Stage 2 needs both cisterns full');
   s2.cisterns[1].filled = s2.cisterns[1].capacity;
   assert.strictEqual(physics.areAllCisternsFilled(s2), true);
+
+  const { state: s5 } = makeState(MA, 5);
+  s5.cisterns[0].filled = s5.cisterns[0].capacity;
+  s5.cisterns[1].filled = s5.cisterns[1].capacity;
+  assert.strictEqual(physics.areAllCisternsFilled(s5), false, 'Stage 5 needs all 3 summit cisterns full');
+  s5.cisterns[2].filled = s5.cisterns[2].capacity;
+  assert.strictEqual(physics.areAllCisternsFilled(s5), true);
 }
 
-console.log('physics.test.js passed (G0751 mechanics & collisions OK)');
+console.log('physics.test.js passed (5-stage mechanics & collisions OK)');

@@ -81,7 +81,7 @@ for (const id of requiredIds) {
 }
 
 const levelCardMatches = html.match(/class="level-card"/g) || [];
-assert.strictEqual(levelCardMatches.length, 2, 'Stage Select should render strictly 2 stages');
+assert.strictEqual(levelCardMatches.length, 5, 'Stage Select should render 5 stages');
 
 // 2. Validate MA.UIManager telemetry & reversal countdown highlight
 const elements = {};
@@ -91,6 +91,7 @@ for (const id of requiredIds.concat([
   'complete-time',
   'complete-reversals',
   'complete-score',
+  'btn-next-level',
   'gameover-reason',
   'gameover-parcels',
   'gameover-activations',
@@ -145,4 +146,11 @@ assert.strictEqual(elements['hud-rpm-text'].textContent, '85 RPM');
 assert.strictEqual(elements['hud-timer-text'].textContent, '01:04');
 assert.strictEqual(elements['hud-score-text'].textContent, '1450');
 
-console.log('ui.test.js passed (G0751 HUD & 2-stage UI OK)');
+ui.showComplete(
+  { id: 3, code: 'STAGE 3', name: 'CASCADE RESERVOIR SLUICES' },
+  { elapsed: 75, reversalsTriggered: 2, score: 1800 }
+);
+assert.strictEqual(elements['complete-title'].textContent, 'STAGE 3 COMPLETE');
+assert.strictEqual(elements['btn-next-level'].textContent, 'Proceed to Stage 4');
+
+console.log('ui.test.js passed (G0751 HUD & 5-stage UI OK)');
