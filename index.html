@@ -107,7 +107,7 @@
           </p>
           <div class="menu-actions">
             <button id="btn-start" class="btn primary" type="button">Start Stage 1</button>
-            <button id="btn-levels" class="btn secondary" type="button">Select Stage (1–2)</button>
+            <button id="btn-levels" class="btn secondary" type="button">Select Stage (1–5)</button>
             <button id="btn-instructions" class="btn ghost" type="button">How to Play</button>
           </div>
           <div class="menu-footer-note">
@@ -116,16 +116,16 @@
         </div>
       </section>
 
-      <!-- Stage Select (Strictly 2 Levels per G0751) -->
+      <!-- Stage Select (5 Progressive Levels) -->
       <section id="screen-levels" class="modal-screen hidden" aria-label="Stage Selection">
         <div class="glass-card wide-card">
           <h2>SELECT HILLSIDE STAGE</h2>
-          <p class="card-lead">Complete both stages across hillside paddy sluices.</p>
+          <p class="card-lead">Complete all 5 progressive stages across hillside paddy sluices.</p>
           <div class="level-grid">
             <article class="level-card" data-level="1">
               <div class="level-tag">STAGE 1 · GUIDED STARTER</div>
               <h3>CALM PADDY SLUICES</h3>
-              <p>Practice climbing terrace ramps and rotating 2 screw-pumps to lift 4 water parcels into the upper cistern across calm paddy sluices.</p>
+              <p>Practice climbing terrace ramps and rotating 2 screw-pumps to lift 4 water parcels into the upper cistern.</p>
               <ul>
                 <li>2 Screw-Pumps · 2 Conveyors</li>
                 <li>Target: 4 Parcels to Upper Cistern</li>
@@ -135,15 +135,51 @@
             </article>
 
             <article class="level-card" data-level="2">
-              <div class="level-tag">STAGE 2 · ADVANCED MULTI-NODE</div>
+              <div class="level-tag">STAGE 2 · MULTI-NODE REVERSAL</div>
               <h3>SURGING TERRACE SLUICES</h3>
-              <p>Master 4 screw-pumps and dual upper cisterns (6 parcels) as every 3rd activation reverses adjacent conveyors and overflowing monsoon runoff surges.</p>
+              <p>Coordinate 4 screw-pumps and dual cisterns as every 3rd activation reverses conveyors and runoff surges.</p>
               <ul>
                 <li>4 Screw-Pumps · 3 Reversing Conveyors</li>
-                <li>Target: 3 West + 3 East Cistern Parcels</li>
+                <li>Target: 6 Parcels (West + East Cisterns)</li>
                 <li>3 Active Runoff Surge Spillways</li>
               </ul>
               <button class="btn primary level-launch" data-level="2" type="button">Play Stage 2</button>
+            </article>
+
+            <article class="level-card" data-level="3">
+              <div class="level-tag">STAGE 3 · 3-TIER SWITCHBACK</div>
+              <h3>CASCADE RESERVOIR SLUICES</h3>
+              <p>Relay parcels up 3 hillside terraces via paired switchback ramps to fill the Cascade Cistern.</p>
+              <ul>
+                <li>3 Screw-Pumps · 3 Switchback Conveyors</li>
+                <li>Target: 5 Parcels to Cascade Cistern</li>
+                <li>2 Heavy Monsoon Spillways</li>
+              </ul>
+              <button class="btn primary level-launch" data-level="3" type="button">Play Stage 3</button>
+            </article>
+
+            <article class="level-card" data-level="4">
+              <div class="level-tag">STAGE 4 · DUAL-SPRING RELAY</div>
+              <h3>CROSSFLOW AQUEDUCT SLUICES</h3>
+              <p>Harvest twin outer springs across 3 tiers and synchronize reversals on the crown aqueduct.</p>
+              <ul>
+                <li>6 Screw-Pumps · 4 Aqueduct Conveyors</li>
+                <li>Target: 8 Parcels (West + East Ridge)</li>
+                <li>3 Monsoon Surge Spillways</li>
+              </ul>
+              <button class="btn primary level-launch" data-level="4" type="button">Play Stage 4</button>
+            </article>
+
+            <article class="level-card" data-level="5">
+              <div class="level-tag">STAGE 5 · CYCLONE FINALE</div>
+              <h3>CYCLONE SUMMIT SLUICES</h3>
+              <p>Stabilize 3 summit cisterns across 7 screw-pumps while cyclone runoff lashes every tier.</p>
+              <ul>
+                <li>7 Screw-Pumps · 5 Crisscross Conveyors</li>
+                <li>Target: 9 Parcels (West + Apex + East)</li>
+                <li>4 Staggered Runoff Spillways</li>
+              </ul>
+              <button class="btn primary level-launch" data-level="5" type="button">Play Stage 5</button>
             </article>
           </div>
           <div class="card-actions">
@@ -230,18 +266,18 @@
         </div>
       </section>
 
-      <!-- Final Victory Overlay (After Stage 2) -->
+      <!-- Final Victory Overlay (After Stage 5) -->
       <section id="screen-victory" class="modal-screen hidden" aria-label="Campaign Victory">
         <div class="glass-card compact-card">
-          <div class="badge success">BOTH STAGES MASTERED</div>
+          <div class="badge success">ALL 5 STAGES MASTERED</div>
           <h2>MONSOON ARCHIMEDES VICTORY!</h2>
           <p class="subtitle">
-            All hillside upper cisterns are full and the flooded paddy terraces have been stabilized against surging monsoon runoff.
+            All hillside upper cisterns across all 5 stages are full and the flooded paddy terraces have been stabilized against surging monsoon runoff.
           </p>
           <div class="results-grid">
             <div class="res-box"><span>TOTAL SCORE</span><strong id="victory-score">0</strong></div>
             <div class="res-box"><span>REVERSALS HANDLED</span><strong id="victory-reversals">0</strong></div>
-            <div class="res-box"><span>STAGE 2 TIME</span><strong id="victory-time">00:00</strong></div>
+            <div class="res-box"><span>STAGE 5 TIME</span><strong id="victory-time">00:00</strong></div>
           </div>
           <div class="menu-actions">
             <button id="btn-victory-replay" class="btn primary" type="button">Play Again from Stage 1</button>
