@@ -72,7 +72,9 @@ body {
 .glass-card {
   width: 100%;
   max-width: 720px;
-  padding: 32px;
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 28px;
   border-radius: 18px;
   background: var(--bg-card);
   border: 1px solid var(--border-glass);
@@ -81,7 +83,7 @@ body {
 }
 
 .glass-card.wide-card {
-  max-width: 880px;
+  max-width: 1060px;
 }
 
 .glass-card.compact-card {
@@ -217,11 +219,11 @@ h2 {
   font-family: var(--font-mono);
 }
 
-/* 2-Stage Selector Grid */
+/* 5-Stage Selector Grid */
 .level-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
   text-align: left;
 }
 
