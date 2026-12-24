@@ -1,4 +1,4 @@
-/* js/main.js — Main single-screen game loop, keyboard/mouse input, and 2-stage flow for G0751 */
+/* js/main.js — Main single-screen game loop, keyboard/mouse input, and 5-stage flow for G0751 */
 (function (global) {
   'use strict';
 
@@ -68,7 +68,8 @@
 
     startLevel(levelId) {
       if (MA.audio) MA.audio.init();
-      this.currentLevelId = levelId === 2 ? 2 : 1;
+      const cfg = MA.levels.getLevelConfig(Number(levelId) || 1);
+      this.currentLevelId = cfg.id;
       if (this.currentLevelId === 1) {
         this.totalCampaignScore = 0;
       }
@@ -162,7 +163,7 @@
       bindClick('btn-complete-replay', () => this.restartCurrentLevel());
       bindClick('btn-victory-replay', () => this.startLevel(1));
 
-      bindClick('btn-next-level', () => this.startLevel(2));
+      bindClick('btn-next-level', () => this.startLevel(this.currentLevelId + 1));
 
       const toMenu = () => {
         this.mode = 'menu';
@@ -242,7 +243,7 @@
           if (this.mode === 'menu') {
             this.startLevel(1);
           } else if (this.mode === 'complete') {
-            this.startLevel(2);
+            this.startLevel(this.currentLevelId + 1);
           } else if (this.mode === 'gameover') {
             this.restartCurrentLevel();
           } else if (this.mode === 'victory') {
@@ -459,7 +460,7 @@
           MA.audio.setGameplayState(false, this.level.config.rainIntensity);
           MA.audio.playVictory();
         }
-        if (this.currentLevelId >= 2) {
+        if (this.currentLevelId >= MA.levels.ALL.length) {
           this.mode = 'victory';
           this.ui.showVictory(this.totalCampaignScore, this.state);
         } else {

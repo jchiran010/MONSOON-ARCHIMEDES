@@ -142,6 +142,11 @@
       if (timeEl) timeEl.textContent = formatTime(state.elapsed);
       if (revEl) revEl.textContent = String(state.reversalsTriggered || 0);
       if (scoreEl) scoreEl.textContent = String(Math.round(state.score));
+
+      const nextBtn = this.doc.getElementById('btn-next-level');
+      if (nextBtn) {
+        nextBtn.textContent = `Proceed to Stage ${level.id + 1}`;
+      }
     }
 
     showGameOver(reason, state) {

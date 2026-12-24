@@ -39,21 +39,29 @@
     };
   }
 
+  function pointToSegmentDist(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy || 1;
+    const t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+    return Math.hypot(px - (x1 + dx * t), py - (y1 + dy * t));
+  }
+
   /**
-   * Computes whether vehicle is near a terrace stone ramp.
+   * Computes whether vehicle is near a terrace stone ramp using closest segment distance.
    */
   function findNearestRamp(level, x, y) {
+    let best = null;
+    let bestDist = 28;
     for (let i = 0; i < level.ramps.length; i++) {
       const r = level.ramps[i];
-      const minX = Math.min(r.x1, r.x2) - 24;
-      const maxX = Math.max(r.x1, r.x2) + 24;
-      const minY = Math.min(r.y1, r.y2) - 18;
-      const maxY = Math.max(r.y1, r.y2) + 18;
-      if (x >= minX && x <= maxX && y >= minY && y <= maxY) {
-        return r;
+      const d = pointToSegmentDist(x, y, r.x1, r.y1, r.x2, r.y2);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = r;
       }
     }
-    return null;
+    return best;
   }
 
   function findClosestTerrace(level, x, y) {
@@ -226,13 +234,19 @@
       const dx = v.pointerTarget.x - v.x;
       const dy = v.pointerTarget.y - v.y;
       if (Math.abs(dy) > 22) {
-        // Navigate to nearest ramp toward target terrace
+        // Navigate to best ramp connected to current height that leads toward pointerTarget.y
         let bestRamp = level.ramps[0];
         let bestScore = Infinity;
         for (let i = 0; i < level.ramps.length; i++) {
           const r = level.ramps[i];
+          const rMinY = Math.min(r.y1, r.y2);
+          const rMaxY = Math.max(r.y1, r.y2);
+          if (v.y < rMinY - 24 || v.y > rMaxY + 24) continue;
+          if (dy < 0 && rMinY >= v.y - 20) continue;
+          if (dy > 0 && rMaxY <= v.y + 20) continue;
           const midX = (r.x1 + r.x2) * 0.5;
-          const score = Math.abs(v.x - midX) + Math.abs(v.pointerTarget.x - midX) * 0.35;
+          const entryX = Math.abs(v.y - r.y1) < Math.abs(v.y - r.y2) ? r.x1 : r.x2;
+          const score = Math.abs(v.x - entryX) + Math.abs(v.pointerTarget.x - midX) * 0.25;
           if (score < bestScore) {
             bestScore = score;
             bestRamp = r;
@@ -359,21 +373,23 @@
       state.parcels.length < level.maxActiveParcels
     ) {
       state.spawnTimer = 0;
-      const feeder = level.feeders[0];
+      const feeder = level.feeders[state.feederIndex % level.feeders.length];
       let targetConvId = feeder.conveyorId;
       if (feeder.alternateConveyors && feeder.alternateConveyors.length > 0) {
         targetConvId =
           feeder.alternateConveyors[state.feederIndex % feeder.alternateConveyors.length];
-        state.feederIndex++;
       }
+      state.feederIndex++;
       const conv = state.conveyors.find((c) => c.id === targetConvId);
       if (conv) {
-        const spawnX =
-          conv.id === 'c2_l1'
-            ? conv.x2 - 30
-            : conv.id === 'c2_r1'
-            ? conv.x1 + 30
-            : feeder.x;
+        let spawnX = feeder.spawnX !== undefined ? feeder.spawnX : feeder.x;
+        if (feeder.spawnXByConveyor && feeder.spawnXByConveyor[conv.id] !== undefined) {
+          spawnX = feeder.spawnXByConveyor[conv.id];
+        } else if (conv.id === 'c2_l1') {
+          spawnX = conv.x2 - 30;
+        } else if (conv.id === 'c2_r1') {
+          spawnX = conv.x1 + 30;
+        }
         state.parcels.push({
           id: ++state.nextParcelId,
           x: spawnX,
