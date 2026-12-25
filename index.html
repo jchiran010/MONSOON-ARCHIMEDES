@@ -73,6 +73,8 @@
           </div>
 
           <div class="hud-actions">
+            <button id="btn-demo" class="icon-btn" type="button" title="Toggle Single-Stretch Walkthrough Demo (G)">🎬</button>
+            <button id="btn-record" class="icon-btn" type="button" title="Record Video (.webm)">⏺</button>
             <button id="btn-audio" class="icon-btn" type="button" title="Toggle Sound (M)">🔊</button>
             <button id="btn-restart" class="icon-btn" type="button" title="Instant Restart (R)">↻</button>
             <button id="btn-pause" class="icon-btn" type="button" title="Pause (P)">⏸</button>
@@ -131,7 +133,10 @@
                 <li>Target: 4 Parcels to Upper Cistern</li>
                 <li>Calm Runoff Basin</li>
               </ul>
-              <button class="btn primary level-launch" data-level="1" type="button">Play Stage 1</button>
+              <div class="level-card-actions">
+                <button class="btn primary level-launch" data-level="1" type="button">Play Stage 1</button>
+                <button class="btn secondary level-demo" data-level="1" type="button">🎬 Watch Demo</button>
+              </div>
             </article>
 
             <article class="level-card" data-level="2">
@@ -143,7 +148,10 @@
                 <li>Target: 6 Parcels (West + East Cisterns)</li>
                 <li>3 Active Runoff Surge Spillways</li>
               </ul>
-              <button class="btn primary level-launch" data-level="2" type="button">Play Stage 2</button>
+              <div class="level-card-actions">
+                <button class="btn primary level-launch" data-level="2" type="button">Play Stage 2</button>
+                <button class="btn secondary level-demo" data-level="2" type="button">🎬 Watch Demo</button>
+              </div>
             </article>
 
             <article class="level-card" data-level="3">
@@ -155,7 +163,10 @@
                 <li>Target: 5 Parcels to Cascade Cistern</li>
                 <li>2 Heavy Monsoon Spillways</li>
               </ul>
-              <button class="btn primary level-launch" data-level="3" type="button">Play Stage 3</button>
+              <div class="level-card-actions">
+                <button class="btn primary level-launch" data-level="3" type="button">Play Stage 3</button>
+                <button class="btn secondary level-demo" data-level="3" type="button">🎬 Watch Demo</button>
+              </div>
             </article>
 
             <article class="level-card" data-level="4">
@@ -167,7 +178,10 @@
                 <li>Target: 8 Parcels (West + East Ridge)</li>
                 <li>3 Monsoon Surge Spillways</li>
               </ul>
-              <button class="btn primary level-launch" data-level="4" type="button">Play Stage 4</button>
+              <div class="level-card-actions">
+                <button class="btn primary level-launch" data-level="4" type="button">Play Stage 4</button>
+                <button class="btn secondary level-demo" data-level="4" type="button">🎬 Watch Demo</button>
+              </div>
             </article>
 
             <article class="level-card" data-level="5">
@@ -179,7 +193,10 @@
                 <li>Target: 9 Parcels (West + Apex + East)</li>
                 <li>4 Staggered Runoff Spillways</li>
               </ul>
-              <button class="btn primary level-launch" data-level="5" type="button">Play Stage 5</button>
+              <div class="level-card-actions">
+                <button class="btn primary level-launch" data-level="5" type="button">Play Stage 5</button>
+                <button class="btn secondary level-demo" data-level="5" type="button">🎬 Watch Demo</button>
+              </div>
             </article>
           </div>
           <div class="card-actions">
@@ -290,6 +307,7 @@
     <script defer src="js/audio.js"></script>
     <script defer src="js/levels.js"></script>
     <script defer src="js/physics.js"></script>
+    <script defer src="js/walkthrough.js"></script>
     <script defer src="js/renderer.js"></script>
     <script defer src="js/ui.js"></script>
     <script defer src="js/main.js"></script>
