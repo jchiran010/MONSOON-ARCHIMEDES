@@ -40,6 +40,8 @@
       this.banner = this.doc.getElementById('hud-banner');
       this.bannerText = this.doc.getElementById('hud-banner-text');
       this.audioBtn = this.doc.getElementById('btn-audio');
+      this.demoBtn = this.doc.getElementById('btn-demo');
+      this.recordBtn = this.doc.getElementById('btn-record');
     }
 
     showScreen(name) {
@@ -60,6 +62,18 @@
       if (!this.audioBtn) return;
       this.audioBtn.textContent = enabled ? '🔊' : '🔇';
       this.audioBtn.setAttribute('aria-pressed', String(enabled));
+    }
+
+    setDemoActive(active) {
+      if (!this.demoBtn) return;
+      this.demoBtn.classList.toggle('active', Boolean(active));
+      this.demoBtn.setAttribute('aria-pressed', String(Boolean(active)));
+    }
+
+    setRecordingActive(recording) {
+      if (!this.recordBtn) return;
+      this.recordBtn.classList.toggle('recording', Boolean(recording));
+      this.recordBtn.setAttribute('aria-pressed', String(Boolean(recording)));
     }
 
     setLevelInfo(level) {

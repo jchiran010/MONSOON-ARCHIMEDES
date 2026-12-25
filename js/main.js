@@ -14,6 +14,10 @@
       this.mode = 'menu'; // menu | levels | instructions | playing | pause | complete | gameover | victory
       this.currentLevelId = 1;
       this.totalCampaignScore = 0;
+      this.demoMode = false;
+      this.recorder = MA.walkthrough
+        ? new MA.walkthrough.CanvasVideoRecorder(this.canvas, this.doc)
+        : null;
 
       this.level = MA.levels.buildRuntimeLevel(1);
       this.state = this._createInitialState(this.level);
@@ -66,7 +70,7 @@
       };
     }
 
-    startLevel(levelId) {
+    startLevel(levelId, options) {
       if (MA.audio) MA.audio.init();
       const cfg = MA.levels.getLevelConfig(Number(levelId) || 1);
       this.currentLevelId = cfg.id;
@@ -74,18 +78,31 @@
         this.totalCampaignScore = 0;
       }
 
+      if (this.recorder && this.recorder.recording) {
+        this.recorder.stop();
+        this.ui.setRecordingActive(false);
+      }
+
       this.level = MA.levels.buildRuntimeLevel(this.currentLevelId);
       this.state = this._createInitialState(this.level);
       this._clearInputs();
+      this.demoMode = Boolean(options && options.demo);
+      this.ui.setDemoActive(this.demoMode);
 
       this.mode = 'playing';
       this.ui.setLevelInfo(this.level.config);
       this.ui.showScreen('playing');
 
-      const startTip = this.level.config.tips.find((t) => t.trigger === 'start');
-      if (startTip) {
-        this.level.triggeredTips.add('start');
-        this.ui.setBanner(startTip.text);
+      if (this.demoMode) {
+        this.ui.setBanner(
+          `SINGLE-STRETCH WALKTHROUGH: ${this.level.config.code} auto-pilot running (click 🎬 or press any key to take control).`
+        );
+      } else {
+        const startTip = this.level.config.tips.find((t) => t.trigger === 'start');
+        if (startTip) {
+          this.level.triggeredTips.add('start');
+          this.ui.setBanner(startTip.text);
+        }
       }
 
       this.ui.updateHud(this.level.config, this.state);
@@ -153,6 +170,41 @@
           const lvl = Number(btn.getAttribute('data-level')) || 1;
           this.startLevel(lvl);
         });
+      });
+
+      const demoButtons = this.doc.querySelectorAll('.level-demo');
+      demoButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const lvl = Number(btn.getAttribute('data-level')) || 1;
+          this.startLevel(lvl, { demo: true });
+        });
+      });
+
+      bindClick('btn-demo', () => {
+        if (this.mode !== 'playing') return;
+        this.demoMode = !this.demoMode;
+        this.ui.setDemoActive(this.demoMode);
+        this.ui.setBanner(
+          this.demoMode
+            ? `SINGLE-STRETCH WALKTHROUGH: ${this.level.config.code} auto-pilot enabled.`
+            : 'Manual control resumed.'
+        );
+      });
+
+      bindClick('btn-record', () => {
+        if (!this.recorder || !this.recorder.isSupported()) {
+          this.ui.setBanner('Video recording requires a modern desktop browser supporting MediaRecorder.');
+          return;
+        }
+        if (this.recorder.recording) {
+          this.recorder.stop();
+          this.ui.setRecordingActive(false);
+          this.ui.setBanner('Walkthrough video saved (.webm download triggered).');
+        } else {
+          this.recorder.start(this.currentLevelId);
+          this.ui.setRecordingActive(true);
+          this.ui.setBanner(`Recording ${this.level.config.code} canvas video (.webm)... finish or click ⏺ to save.`);
+        }
       });
 
       bindClick('btn-pause', () => this.togglePause());
@@ -254,29 +306,64 @@
 
         if (this.mode !== 'playing') return;
 
+        if (e.code === 'KeyG' && !e.repeat) {
+          this.demoMode = !this.demoMode;
+          this.ui.setDemoActive(this.demoMode);
+          this.ui.setBanner(
+            this.demoMode
+              ? `SINGLE-STRETCH WALKTHROUGH: ${this.level.config.code} auto-pilot enabled.`
+              : 'Manual control resumed.'
+          );
+          return;
+        }
+
         switch (e.code) {
           case 'ArrowLeft':
           case 'KeyA':
+            if (this.demoMode) {
+              this.demoMode = false;
+              this.ui.setDemoActive(false);
+            }
             this.input.left = true;
             break;
           case 'ArrowRight':
           case 'KeyD':
+            if (this.demoMode) {
+              this.demoMode = false;
+              this.ui.setDemoActive(false);
+            }
             this.input.right = true;
             break;
           case 'ArrowUp':
           case 'KeyW':
+            if (this.demoMode) {
+              this.demoMode = false;
+              this.ui.setDemoActive(false);
+            }
             this.input.up = true;
             break;
           case 'ArrowDown':
           case 'KeyS':
+            if (this.demoMode) {
+              this.demoMode = false;
+              this.ui.setDemoActive(false);
+            }
             this.input.down = true;
             break;
           case 'Space':
           case 'KeyE':
             e.preventDefault();
+            if (this.demoMode) {
+              this.demoMode = false;
+              this.ui.setDemoActive(false);
+            }
             this.input.rotateCW = true;
             break;
           case 'KeyQ':
+            if (this.demoMode) {
+              this.demoMode = false;
+              this.ui.setDemoActive(false);
+            }
             this.input.rotateCCW = true;
             break;
           default:
@@ -386,15 +473,17 @@
         this.input.wheelRotateTimer = Math.max(0, this.input.wheelRotateTimer - safeDt);
       }
 
-      const combinedInput = {
-        left: this.input.left,
-        right: this.input.right,
-        up: this.input.up,
-        down: this.input.down,
-        rotate: this.input.rotate || this.input.mouseRotate || this.input.wheelRotateTimer > 0,
-        rotateCW: this.input.rotateCW,
-        rotateCCW: this.input.rotateCCW
-      };
+      const combinedInput = this.demoMode && MA.walkthrough
+        ? MA.walkthrough.getNextInput(this.level.config, this.state)
+        : {
+            left: this.input.left,
+            right: this.input.right,
+            up: this.input.up,
+            down: this.input.down,
+            rotate: this.input.rotate || this.input.mouseRotate || this.input.wheelRotateTimer > 0,
+            rotateCW: this.input.rotateCW,
+            rotateCCW: this.input.rotateCCW
+          };
 
       MA.physics.stepVehicle(this.level.config, this.state, combinedInput, safeDt);
       MA.physics.stepParcels(this.level.config, this.state, safeDt);
@@ -453,6 +542,12 @@
 
       // Check Win Condition (all upper cisterns filled)
       if (MA.physics.areAllCisternsFilled(this.state)) {
+        if (this.recorder && this.recorder.recording) {
+          this.recorder.stop();
+          this.ui.setRecordingActive(false);
+        }
+        this.demoMode = false;
+        this.ui.setDemoActive(false);
         const timeBonus = Math.max(0, Math.round((this.level.config.parTimeSec - this.state.elapsed) * 18));
         this.state.score += 500 + timeBonus;
         this.totalCampaignScore += this.state.score;
@@ -480,6 +575,12 @@
 
     _triggerGameOver(reason) {
       this.mode = 'gameover';
+      this.demoMode = false;
+      this.ui.setDemoActive(false);
+      if (this.recorder && this.recorder.recording) {
+        this.recorder.stop();
+        this.ui.setRecordingActive(false);
+      }
       this._clearInputs();
       if (MA.audio) {
         MA.audio.setGameplayState(false, this.level.config.rainIntensity);
