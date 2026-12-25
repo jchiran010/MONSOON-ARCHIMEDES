@@ -206,10 +206,25 @@
         const p = state.pumps[i];
         const fixesBad = p.adjacentConveyors.some((cid) => badConvs.has(cid));
         if (!fixesBad) continue;
-        // Prefer upper pumps that disturb fewer conveyors, and prefer docked/nearby pumps
+        // Prefer upper pumps that disturb fewer conveyors, and if a bidirectional
+        // center-only cistern pump (e.g. p5_top_c) sits on a bad conveyor, spin AT it so
+        // the vehicle immediately catches parcels returning through the center intake.
         const collateralCount = p.adjacentConveyors.filter((cid) => !badConvs.has(cid)).length;
+        const touchingBadBiCenter = p.adjacentConveyors.some((cid) => {
+          const conv = state.conveyors.find((c) => c.id === cid);
+          return (
+            conv &&
+            badConvs.has(cid) &&
+            conv.leftCap === 'pump' &&
+            conv.rightCap === 'pump' &&
+            p.x > conv.x1 + 35 &&
+            p.x < conv.x2 - 35
+          );
+        });
+        const centerBias = touchingBadBiCenter ? -900 : 0;
         const dist = Math.abs(v.x - p.x) + Math.abs(v.y - p.y) * 2.2;
-        const score = collateralCount * 2000 + dist - (v.dockedPumpId === p.id ? 300 : 0);
+        const score =
+          collateralCount * 2000 + dist + centerBias - (v.dockedPumpId === p.id ? 300 : 0);
         if (score < bestScore) {
           bestScore = score;
           targetPump = p;
