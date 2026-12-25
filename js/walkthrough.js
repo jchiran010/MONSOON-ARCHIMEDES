@@ -106,13 +106,19 @@
     return bad;
   }
 
+  function isSurgeDangerous(r) {
+    return (
+      r.mode === 'surge' &&
+      (r.phaseState === 'active' || (r.phaseState === 'warning' && r.intensity >= 0.4))
+    );
+  }
+
   function findHazardsBlocking(state, x1, x2, y) {
     const minX = Math.min(x1, x2);
     const maxX = Math.max(x1, x2);
     for (let i = 0; i < state.runoffZones.length; i++) {
       const r = state.runoffZones[i];
-      if (r.mode !== 'surge') continue;
-      if (r.phaseState === 'idle') continue;
+      if (!isSurgeDangerous(r)) continue;
       if (y < r.yTop - 10 || y > r.yBottom + 15) continue;
       const rzLeft = r.x - r.width * 0.5 - 30;
       const rzRight = r.x + r.width * 0.5 + 30;
@@ -160,18 +166,20 @@
     const v = state.vehicle;
     if (!v) return {};
 
-    // 1. Immediate dodge if vehicle stands inside or right beside warning/active runoff surge
-    for (let i = 0; i < state.runoffZones.length; i++) {
-      const r = state.runoffZones[i];
-      if (r.mode !== 'surge' || r.phaseState === 'idle') continue;
-      if (v.y < r.yTop - 10 || v.y > r.yBottom + 15) continue;
-      const dangerHalf = r.width * 0.5 + 42;
-      if (Math.abs(v.x - r.x) < dangerHalf) {
-        const terrace = level.terraces.find((t) => Math.abs(t.y - v.y) < 35) || level.terraces[0];
-        let dir = v.x < r.x ? -1 : 1;
-        if (dir < 0 && v.x - 70 < terrace.x1 + 36) dir = 1;
-        if (dir > 0 && v.x + 70 > terrace.x2 - 36) dir = -1;
-        return dir < 0 ? { left: true } : { right: true };
+    // 1. Immediate dodge if vehicle stands inside or right beside high-warning/active runoff surge
+    if (!v.onRampId) {
+      for (let i = 0; i < state.runoffZones.length; i++) {
+        const r = state.runoffZones[i];
+        if (!isSurgeDangerous(r)) continue;
+        if (v.y < r.yTop - 10 || v.y > r.yBottom + 15) continue;
+        const dangerHalf = r.width * 0.5 + 42;
+        if (Math.abs(v.x - r.x) < dangerHalf) {
+          const terrace = level.terraces.find((t) => Math.abs(t.y - v.y) < 35) || level.terraces[0];
+          let dir = v.x < r.x ? -1 : 1;
+          if (dir < 0 && v.x - 70 < terrace.x1 + 36) dir = 1;
+          if (dir > 0 && v.x + 70 > terrace.x2 - 36) dir = -1;
+          return dir < 0 ? { left: true } : { right: true };
+        }
       }
     }
 
@@ -228,13 +236,12 @@
 
         const sameTerrace = Math.abs(v.y - p.y) < 35 ? 1 : 0;
         const distPenalty = (Math.abs(v.x - p.x) + Math.abs(v.y - p.y) * 1.4) * 0.05;
-        const cisternBonus = p.targetKind === 'cistern' && !pressureHigh ? 60 : 0;
-        const lowerClearBonus = pressureHigh && p.targetKind === 'conveyor' ? 120 : 0;
+        const cisternBonus = p.targetKind === 'cistern' ? 160 : 0;
+        const waitWeight = pressureHigh ? 250 : 200;
         const priority =
-          waiting * 200 +
+          waiting * waitWeight +
           incoming * 50 +
           cisternBonus +
-          lowerClearBonus +
           sameTerrace * 30 -
           distPenalty;
 
@@ -272,7 +279,7 @@
         const entryX =
           Math.abs(v.y - ramp.y1) < Math.abs(v.y - ramp.y2) ? ramp.x1 : ramp.x2;
         const hazard = findHazardsBlocking(state, v.x, entryX, v.y);
-        if (hazard && Math.abs(v.x - hazard.x) < hazard.width * 0.5 + 32) {
+        if (hazard && Math.abs(v.x - hazard.x) <= hazard.width * 0.5 + 54) {
           return {};
         }
         return entryX > v.x ? { right: true } : { left: true };
@@ -280,7 +287,7 @@
     }
 
     const hazard = findHazardsBlocking(state, v.x, targetPump.x, v.y);
-    if (hazard && Math.abs(v.x - hazard.x) < hazard.width * 0.5 + 32) {
+    if (hazard && Math.abs(v.x - hazard.x) <= hazard.width * 0.5 + 54) {
       return {};
     }
 

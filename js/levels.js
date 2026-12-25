@@ -252,10 +252,10 @@
       parTimeSec: 110,
       rainIntensity: 1.25,
       lightning: true,
-      parcelSpawnInterval: 3.3,
-      maxActiveParcels: 9,
+      parcelSpawnInterval: 4.0,
+      maxActiveParcels: 10,
       overflowRisePerSpill: 8,
-      overflowPassiveDrain: 1.5,
+      overflowPassiveDrain: 1.8,
       terraces: [
         { id: 't_lower', x1: 95, x2: 1165, y: 620, label: 'Lower Basin Terrace' },
         { id: 't_mid', x1: 150, x2: 1135, y: 475, label: 'Middle Switchback Terrace' },
@@ -269,9 +269,9 @@
         { x: 325, y: 565, conveyorId: 'c3_low', initialDir: 1 }
       ],
       conveyors: [
-        { id: 'c3_low', x1: 270, x2: 710, y: 604, dir: 1, speed: 94, leftCap: 'weir', rightCap: 'pump' },
-        { id: 'c3_mid', x1: 360, x2: 880, y: 459, dir: -1, speed: 98, leftCap: 'pump', rightCap: 'weir' },
-        { id: 'c3_high', x1: 330, x2: 860, y: 314, dir: 1, speed: 102, leftCap: 'weir', rightCap: 'pump' }
+        { id: 'c3_low', x1: 270, x2: 710, y: 604, dir: 1, speed: 102, leftCap: 'weir', rightCap: 'pump' },
+        { id: 'c3_mid', x1: 360, x2: 880, y: 459, dir: -1, speed: 106, leftCap: 'pump', rightCap: 'weir' },
+        { id: 'c3_high', x1: 330, x2: 860, y: 314, dir: 1, speed: 108, leftCap: 'weir', rightCap: 'pump' }
       ],
       pumps: [
         {
@@ -366,10 +366,10 @@
       parTimeSec: 125,
       rainIntensity: 1.35,
       lightning: true,
-      parcelSpawnInterval: 3.1,
-      maxActiveParcels: 10,
+      parcelSpawnInterval: 3.3,
+      maxActiveParcels: 11,
       overflowRisePerSpill: 8,
-      overflowPassiveDrain: 1.4,
+      overflowPassiveDrain: 1.6,
       terraces: [
         { id: 't_lower', x1: 80, x2: 1200, y: 620, label: 'Outer Spring Basin' },
         { id: 't_mid', x1: 120, x2: 1160, y: 465, label: 'Crossflow Aqueduct Deck' },
@@ -543,10 +543,10 @@
       parTimeSec: 145,
       rainIntensity: 1.5,
       lightning: true,
-      parcelSpawnInterval: 3.1,
-      maxActiveParcels: 11,
+      parcelSpawnInterval: 3.4,
+      maxActiveParcels: 12,
       overflowRisePerSpill: 8,
-      overflowPassiveDrain: 1.4,
+      overflowPassiveDrain: 1.6,
       terraces: [
         { id: 't_lower', x1: 75, x2: 1205, y: 622, label: 'Cyclone Intake Basin' },
         { id: 't_mid', x1: 115, x2: 1165, y: 472, label: 'Split Terrace Weir' },
@@ -655,8 +655,8 @@
           x: 640,
           y: 328,
           terraceId: 't_high',
-          intakeX1: 605,
-          intakeX2: 675,
+          intakeX1: 580,
+          intakeX2: 700,
           intakeY: 312,
           targetKind: 'cistern',
           targetId: 'cistern_5c',
