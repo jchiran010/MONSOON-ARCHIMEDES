@@ -3,6 +3,7 @@
   'use strict';
 
   const MA = (global.MA = global.MA || {});
+  const lockedTargets = new WeakMap();
 
   function getWaitingParcels(state, pump) {
     let count = 0;
@@ -162,6 +163,25 @@
     return best;
   }
 
+  function getPumpWork(state, pump) {
+    const waiting = getWaitingParcels(state, pump);
+    let incoming = 0;
+    for (let k = 0; k < state.parcels.length; k++) {
+      const pr = state.parcels[k];
+      if (pr.state === 'conveyor' && Math.abs(pr.y - pump.intakeY) < 26) {
+        const conv = state.conveyors.find((c) => c.id === pr.conveyorId);
+        if (conv && conveyorFeedsPump(conv, pump)) {
+          const movingToward =
+            (pr.x < pump.intakeX1 && conv.dir > 0) ||
+            (pr.x > pump.intakeX2 && conv.dir < 0) ||
+            (pr.x >= pump.intakeX1 && pr.x <= pump.intakeX2);
+          if (movingToward) incoming++;
+        }
+      }
+    }
+    return { waiting, incoming };
+  }
+
   function pointToSegmentDist(px, py, x1, y1, x2, y2) {
     const dx = x2 - x1;
     const dy = y2 - y1;
@@ -263,46 +283,61 @@
     const onlyServeCisterns = remainingCisternNeed > 0 && upperReady >= remainingCisternNeed;
 
     if (!targetPump) {
-      const pressureHigh = state.runoffOverflowPct >= 45 || state.parcels.length >= level.maxActiveParcels - 2;
-      let bestPriority = -Infinity;
-      for (let i = 0; i < state.pumps.length; i++) {
-        const p = state.pumps[i];
-        if (onlyServeCisterns && p.targetKind !== 'cistern') continue;
-        if (!pumpReachableNeed(state, p)) continue;
-
-        const waiting = getWaitingParcels(state, p);
-        let incoming = 0;
-        for (let k = 0; k < state.parcels.length; k++) {
-          const pr = state.parcels[k];
-          if (pr.state === 'conveyor' && Math.abs(pr.y - p.intakeY) < 26) {
-            const conv = state.conveyors.find((c) => c.id === pr.conveyorId);
-            if (conv && conveyorFeedsPump(conv, p)) {
-              const movingToward =
-                (pr.x < p.intakeX1 && conv.dir > 0) ||
-                (pr.x > p.intakeX2 && conv.dir < 0) ||
-                (pr.x >= p.intakeX1 && pr.x <= p.intakeX2);
-              if (movingToward) incoming++;
-            }
+      const prevId = lockedTargets.get(state);
+      if (prevId) {
+        const prevPump = state.pumps.find((p) => p.id === prevId);
+        if (
+          prevPump &&
+          pumpReachableNeed(state, prevPump) &&
+          (!onlyServeCisterns || prevPump.targetKind === 'cistern')
+        ) {
+          const prevWork = getPumpWork(state, prevPump);
+          if (prevWork.waiting > 0 || prevWork.incoming > 0) {
+            targetPump = prevPump;
           }
         }
+      }
 
-        if (waiting === 0 && incoming === 0) continue;
+      // Allow nearby same-terrace opportunistic grab without crossing the whole map
+      const nearbyWaiting = state.pumps.find(
+        (p) =>
+          pumpReachableNeed(state, p) &&
+          (!onlyServeCisterns || p.targetKind === 'cistern') &&
+          Math.abs(v.y - p.y) < 35 &&
+          Math.abs(v.x - p.x) < 180 &&
+          getWaitingParcels(state, p) > 0
+      );
+      if (nearbyWaiting) {
+        targetPump = nearbyWaiting;
+      }
 
-        const sameTerrace = Math.abs(v.y - p.y) < 35 ? 1 : 0;
-        const distPenalty = (Math.abs(v.x - p.x) + Math.abs(v.y - p.y) * 1.4) * 0.05;
-        const cisternBonus = p.targetKind === 'cistern' ? 180 : 0;
-        const incomingWeight = p.targetKind === 'cistern' ? 120 : 50;
-        const waitWeight = pressureHigh ? 250 : 200;
-        const priority =
-          waiting * waitWeight +
-          incoming * incomingWeight +
-          cisternBonus +
-          sameTerrace * 30 -
-          distPenalty;
+      if (!targetPump) {
+        const pressureHigh = state.runoffOverflowPct >= 45 || state.parcels.length >= level.maxActiveParcels - 2;
+        let bestPriority = -Infinity;
+        for (let i = 0; i < state.pumps.length; i++) {
+          const p = state.pumps[i];
+          if (onlyServeCisterns && p.targetKind !== 'cistern') continue;
+          if (!pumpReachableNeed(state, p)) continue;
 
-        if (priority > bestPriority) {
-          bestPriority = priority;
-          targetPump = p;
+          const { waiting, incoming } = getPumpWork(state, p);
+          if (waiting === 0 && incoming === 0) continue;
+
+          const sameTerrace = Math.abs(v.y - p.y) < 35 ? 1 : 0;
+          const distPenalty = (Math.abs(v.x - p.x) + Math.abs(v.y - p.y) * 1.4) * 0.05;
+          const cisternBonus = p.targetKind === 'cistern' ? 180 : 0;
+          const incomingWeight = p.targetKind === 'cistern' ? 120 : 50;
+          const waitWeight = pressureHigh ? 250 : 200;
+          const priority =
+            waiting * waitWeight +
+            incoming * incomingWeight +
+            cisternBonus +
+            sameTerrace * 30 -
+            distPenalty;
+
+          if (priority > bestPriority) {
+            bestPriority = priority;
+            targetPump = p;
+          }
         }
       }
     }
@@ -319,6 +354,7 @@
           state.pumps.find((p) => pumpReachableNeed(state, p)) || state.pumps[0];
       }
     }
+    lockedTargets.set(state, targetPump.id);
 
     // 4. Execute rotation if docked at target pump & work is ready
     if (v.dockedPumpId === targetPump.id) {
