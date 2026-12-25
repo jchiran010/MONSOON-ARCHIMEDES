@@ -252,10 +252,10 @@
       parTimeSec: 110,
       rainIntensity: 1.25,
       lightning: true,
-      parcelSpawnInterval: 2.9,
-      maxActiveParcels: 8,
-      overflowRisePerSpill: 11,
-      overflowPassiveDrain: 0.9,
+      parcelSpawnInterval: 3.3,
+      maxActiveParcels: 9,
+      overflowRisePerSpill: 8,
+      overflowPassiveDrain: 1.5,
       terraces: [
         { id: 't_lower', x1: 95, x2: 1165, y: 620, label: 'Lower Basin Terrace' },
         { id: 't_mid', x1: 150, x2: 1135, y: 475, label: 'Middle Switchback Terrace' },
@@ -269,9 +269,9 @@
         { x: 325, y: 565, conveyorId: 'c3_low', initialDir: 1 }
       ],
       conveyors: [
-        { id: 'c3_low', x1: 270, x2: 710, y: 604, dir: 1, speed: 94, leftCap: 'drain', rightCap: 'pump' },
-        { id: 'c3_mid', x1: 360, x2: 880, y: 459, dir: -1, speed: 98, leftCap: 'pump', rightCap: 'drain' },
-        { id: 'c3_high', x1: 330, x2: 860, y: 314, dir: 1, speed: 102, leftCap: 'drain', rightCap: 'pump' }
+        { id: 'c3_low', x1: 270, x2: 710, y: 604, dir: 1, speed: 94, leftCap: 'weir', rightCap: 'pump' },
+        { id: 'c3_mid', x1: 360, x2: 880, y: 459, dir: -1, speed: 98, leftCap: 'pump', rightCap: 'weir' },
+        { id: 'c3_high', x1: 330, x2: 860, y: 314, dir: 1, speed: 102, leftCap: 'weir', rightCap: 'pump' }
       ],
       pumps: [
         {
@@ -285,7 +285,7 @@
           intakeY: 604,
           targetKind: 'conveyor',
           targetId: 'c3_mid',
-          dropX: 740,
+          dropX: 620,
           dropY: 459,
           adjacentConveyors: ['c3_low', 'c3_mid']
         },
@@ -300,7 +300,7 @@
           intakeY: 459,
           targetKind: 'conveyor',
           targetId: 'c3_high',
-          dropX: 380,
+          dropX: 490,
           dropY: 314,
           adjacentConveyors: ['c3_mid', 'c3_high']
         },
@@ -366,10 +366,10 @@
       parTimeSec: 125,
       rainIntensity: 1.35,
       lightning: true,
-      parcelSpawnInterval: 2.7,
-      maxActiveParcels: 9,
-      overflowRisePerSpill: 12,
-      overflowPassiveDrain: 0.85,
+      parcelSpawnInterval: 3.1,
+      maxActiveParcels: 10,
+      overflowRisePerSpill: 8,
+      overflowPassiveDrain: 1.4,
       terraces: [
         { id: 't_lower', x1: 80, x2: 1200, y: 620, label: 'Outer Spring Basin' },
         { id: 't_mid', x1: 120, x2: 1160, y: 465, label: 'Crossflow Aqueduct Deck' },
@@ -382,8 +382,8 @@
         { id: 'r4_hr', x1: 980, y1: 465, x2: 900, y2: 325 }
       ],
       feeders: [
-        { x: 225, y: 565, conveyorId: 'c4_l1', spawnX: 225 },
-        { x: 1055, y: 565, conveyorId: 'c4_r1', spawnX: 1055 }
+        { x: 310, y: 565, conveyorId: 'c4_l1', spawnX: 310 },
+        { x: 970, y: 565, conveyorId: 'c4_r1', spawnX: 970 }
       ],
       conveyors: [
         { id: 'c4_l1', x1: 185, x2: 485, y: 604, dir: 1, speed: 96, leftCap: 'drain', rightCap: 'pump' },
@@ -543,10 +543,10 @@
       parTimeSec: 145,
       rainIntensity: 1.5,
       lightning: true,
-      parcelSpawnInterval: 2.5,
-      maxActiveParcels: 10,
-      overflowRisePerSpill: 12,
-      overflowPassiveDrain: 0.75,
+      parcelSpawnInterval: 3.1,
+      maxActiveParcels: 11,
+      overflowRisePerSpill: 8,
+      overflowPassiveDrain: 1.4,
       terraces: [
         { id: 't_lower', x1: 75, x2: 1205, y: 622, label: 'Cyclone Intake Basin' },
         { id: 't_mid', x1: 115, x2: 1165, y: 472, label: 'Split Terrace Weir' },
@@ -563,14 +563,14 @@
           x: 640,
           y: 562,
           alternateConveyors: ['c5_l1', 'c5_r1'],
-          spawnXByConveyor: { c5_l1: 580, c5_r1: 700 }
+          spawnXByConveyor: { c5_l1: 500, c5_r1: 780 }
         }
       ],
       conveyors: [
         { id: 'c5_l1', x1: 300, x2: 610, y: 606, dir: -1, speed: 98, leftCap: 'pump', rightCap: 'drain' },
         { id: 'c5_r1', x1: 670, x2: 980, y: 606, dir: 1, speed: 98, leftCap: 'drain', rightCap: 'pump' },
-        { id: 'c5_mid_w', x1: 280, x2: 530, y: 456, dir: 1, speed: 104, leftCap: 'drain', rightCap: 'pump' },
-        { id: 'c5_mid_e', x1: 750, x2: 1000, y: 456, dir: -1, speed: 104, leftCap: 'pump', rightCap: 'drain' },
+        { id: 'c5_mid_w', x1: 280, x2: 530, y: 456, dir: 1, speed: 104, leftCap: 'weir', rightCap: 'pump' },
+        { id: 'c5_mid_e', x1: 750, x2: 1000, y: 456, dir: -1, speed: 104, leftCap: 'pump', rightCap: 'weir' },
         { id: 'c5_high', x1: 380, x2: 900, y: 312, dir: -1, speed: 106, leftCap: 'pump', rightCap: 'pump' }
       ],
       pumps: [

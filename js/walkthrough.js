@@ -202,13 +202,13 @@
 
     // 3. Otherwise select best pump with parcels ready or parcels approaching
     if (!targetPump) {
+      const pressureHigh = state.runoffOverflowPct >= 45 || state.parcels.length >= level.maxActiveParcels - 2;
       let bestPriority = -Infinity;
       for (let i = 0; i < state.pumps.length; i++) {
         const p = state.pumps[i];
         if (!pumpReachableNeed(state, p)) continue;
 
         const waiting = getWaitingParcels(state, p);
-        // Count parcels on conveyors feeding directly into this pump
         let incoming = 0;
         for (let k = 0; k < state.parcels.length; k++) {
           const pr = state.parcels[k];
@@ -227,14 +227,15 @@
         if (waiting === 0 && incoming === 0) continue;
 
         const sameTerrace = Math.abs(v.y - p.y) < 35 ? 1 : 0;
-        const distPenalty = (Math.abs(v.x - p.x) + Math.abs(v.y - p.y) * 1.8) * 0.05;
-        const cisternBonus = p.targetKind === 'cistern' ? 40 : 0;
-        // Avoid tripping an unwanted 3rd-activation reversal when multiple upper parcels wait cleanly
+        const distPenalty = (Math.abs(v.x - p.x) + Math.abs(v.y - p.y) * 1.4) * 0.05;
+        const cisternBonus = p.targetKind === 'cistern' && !pressureHigh ? 60 : 0;
+        const lowerClearBonus = pressureHigh && p.targetKind === 'conveyor' ? 120 : 0;
         const priority =
-          waiting * 180 +
-          incoming * 45 +
+          waiting * 200 +
+          incoming * 50 +
           cisternBonus +
-          sameTerrace * 25 -
+          lowerClearBonus +
+          sameTerrace * 30 -
           distPenalty;
 
         if (priority > bestPriority) {
@@ -271,7 +272,7 @@
         const entryX =
           Math.abs(v.y - ramp.y1) < Math.abs(v.y - ramp.y2) ? ramp.x1 : ramp.x2;
         const hazard = findHazardsBlocking(state, v.x, entryX, v.y);
-        if (hazard && Math.abs(v.x - hazard.x) < hazard.width * 0.5 + 75) {
+        if (hazard && Math.abs(v.x - hazard.x) < hazard.width * 0.5 + 32) {
           return {};
         }
         return entryX > v.x ? { right: true } : { left: true };
@@ -279,7 +280,7 @@
     }
 
     const hazard = findHazardsBlocking(state, v.x, targetPump.x, v.y);
-    if (hazard && Math.abs(v.x - hazard.x) < hazard.width * 0.5 + 75) {
+    if (hazard && Math.abs(v.x - hazard.x) < hazard.width * 0.5 + 32) {
       return {};
     }
 
