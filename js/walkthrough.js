@@ -88,16 +88,28 @@
         } else if (c.dir === 1 && !rightNeeds && leftNeeds) {
           bad.add(c.id);
         } else if (!leftNeeds && !rightNeeds && centerNeeds) {
-          // Stranded parcel at far end away from center pump
-          const midX = (c.x1 + c.x2) * 0.5;
-          const hasStrandedLeft = state.parcels.some(
-            (p) => p.state === 'conveyor' && p.conveyorId === c.id && p.x < midX - 45
-          );
-          const hasStrandedRight = state.parcels.some(
-            (p) => p.state === 'conveyor' && p.conveyorId === c.id && p.x > midX + 45
-          );
-          if ((c.dir === -1 && hasStrandedLeft) || (c.dir === 1 && hasStrandedRight)) {
-            bad.add(c.id);
+          // Only reverse if NO parcel on c is heading into or sitting in a center pump's intake,
+          // AND at least one parcel is stranded behind the flow direction.
+          const minIntakeX = Math.min(...centerPumps.map((p) => p.intakeX1));
+          const maxIntakeX = Math.max(...centerPumps.map((p) => p.intakeX2));
+          const hasWaitingOrIncoming = state.parcels.some((p) => {
+            if (p.state !== 'conveyor' || p.conveyorId !== c.id) return false;
+            return (
+              (p.x >= minIntakeX && p.x <= maxIntakeX) ||
+              (p.x < minIntakeX && c.dir > 0) ||
+              (p.x > maxIntakeX && c.dir < 0)
+            );
+          });
+          if (!hasWaitingOrIncoming) {
+            const hasStrandedLeft = state.parcels.some(
+              (p) => p.state === 'conveyor' && p.conveyorId === c.id && p.x < minIntakeX
+            );
+            const hasStrandedRight = state.parcels.some(
+              (p) => p.state === 'conveyor' && p.conveyorId === c.id && p.x > maxIntakeX
+            );
+            if ((c.dir === -1 && hasStrandedLeft) || (c.dir === 1 && hasStrandedRight)) {
+              bad.add(c.id);
+            }
           }
         }
       }
@@ -309,6 +321,12 @@
       if (ramp) {
         const distToRamp = pointToSegmentDist(v.x, v.y, ramp.x1, ramp.y1, ramp.x2, ramp.y2);
         if (distToRamp <= 26) {
+          if (
+            !v.onRampId &&
+            findHazardsBlocking(state, ramp.x1, ramp.x2, (ramp.y1 + ramp.y2) * 0.5)
+          ) {
+            return {};
+          }
           return targetPump.y < v.y ? { up: true } : { down: true };
         }
         const entryX =

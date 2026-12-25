@@ -543,7 +543,7 @@
       parTimeSec: 145,
       rainIntensity: 1.5,
       lightning: true,
-      parcelSpawnInterval: 3.4,
+      parcelSpawnInterval: 3.5,
       maxActiveParcels: 12,
       overflowRisePerSpill: 8,
       overflowPassiveDrain: 1.6,
@@ -563,7 +563,7 @@
           x: 640,
           y: 562,
           alternateConveyors: ['c5_l1', 'c5_r1'],
-          spawnXByConveyor: { c5_l1: 500, c5_r1: 780 }
+          spawnXByConveyor: { c5_l1: 450, c5_r1: 830 }
         }
       ],
       conveyors: [
