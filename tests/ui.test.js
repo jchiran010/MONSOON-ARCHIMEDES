@@ -58,6 +58,8 @@ const requiredIds = [
   'hud-score-text',
   'hud-banner',
   'hud-banner-text',
+  'btn-demo',
+  'btn-record',
   'btn-audio',
   'btn-restart',
   'btn-pause',
@@ -152,5 +154,10 @@ ui.showComplete(
 );
 assert.strictEqual(elements['complete-title'].textContent, 'STAGE 3 COMPLETE');
 assert.strictEqual(elements['btn-next-level'].textContent, 'Proceed to Stage 4');
+
+ui.setDemoActive(true);
+assert.strictEqual(elements['btn-demo'].classList.contains('active'), true);
+ui.setRecordingActive(true);
+assert.strictEqual(elements['btn-record'].classList.contains('recording'), true);
 
 console.log('ui.test.js passed (G0751 HUD & 5-stage UI OK)');

@@ -8,7 +8,7 @@ const vm = require('node:vm');
 function loadGameModules() {
   const sandbox = { console, Math };
   sandbox.window = sandbox;
-  for (const file of ['levels.js', 'physics.js']) {
+  for (const file of ['levels.js', 'physics.js', 'walkthrough.js']) {
     const code = fs.readFileSync(path.join(__dirname, '..', 'js', file), 'utf8');
     vm.runInNewContext(code, sandbox, { filename: `js/${file}` });
   }
@@ -183,4 +183,43 @@ const { physics } = MA;
   assert.strictEqual(physics.areAllCisternsFilled(s5), true);
 }
 
-console.log('physics.test.js passed (5-stage mechanics & collisions OK)');
+// 7. Continuous single-stretch playthrough verification for ALL 5 STAGES via MA.walkthrough
+for (const stageId of [1, 2, 3, 4, 5]) {
+  const { level, state } = makeState(MA, stageId);
+  const cfg = level.config;
+  const dt = 0.04;
+  let completed = false;
+
+  for (let step = 0; step < 5500; step++) {
+    state.time += dt;
+    state.elapsed += dt;
+    const cmd = MA.walkthrough.getNextInput(cfg, state);
+    physics.stepVehicle(cfg, state, cmd, dt);
+    physics.stepParcels(cfg, state, dt);
+    physics.stepRunoffZones(cfg, state, dt);
+
+    assert.ok(
+      state.vehicle.hullIntegrity > 0,
+      `Stage ${stageId} single-stretch walkthrough lost hull at t=${state.time.toFixed(1)}s`
+    );
+    assert.ok(
+      state.runoffOverflowPct < 100,
+      `Stage ${stageId} single-stretch walkthrough overflowed at t=${state.time.toFixed(1)}s`
+    );
+
+    if (physics.areAllCisternsFilled(state)) {
+      completed = true;
+      break;
+    }
+  }
+
+  assert.strictEqual(
+    completed,
+    true,
+    `Stage ${stageId} must finish in one continuous stretch (filled: ${state.cisterns
+      .map((c) => `${c.id}=${c.filled}/${c.capacity}`)
+      .join(', ')})`
+  );
+}
+
+console.log('physics.test.js passed (5-stage mechanics & continuous single-stretch playthroughs OK)');
