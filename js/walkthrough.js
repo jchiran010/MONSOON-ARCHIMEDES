@@ -209,11 +209,38 @@
     }
 
     // 3. Otherwise select best pump with parcels ready or parcels approaching
+    const remainingCisternNeed = state.cisterns.reduce(
+      (sum, c) => sum + Math.max(0, c.capacity - c.filled),
+      0
+    );
+    let upperReady = 0;
+    for (let k = 0; k < state.parcels.length; k++) {
+      const pr = state.parcels[k];
+      if (pr.state === 'lifting' && pr.liftData && pr.liftData.targetKind === 'cistern') {
+        upperReady++;
+      } else if (pr.state === 'conveyor') {
+        const conv = state.conveyors.find((c) => c.id === pr.conveyorId);
+        if (
+          conv &&
+          state.pumps.some(
+            (pm) =>
+              pm.targetKind === 'cistern' &&
+              pumpReachableNeed(state, pm) &&
+              conveyorFeedsPump(conv, pm)
+          )
+        ) {
+          upperReady++;
+        }
+      }
+    }
+    const onlyServeCisterns = remainingCisternNeed > 0 && upperReady >= remainingCisternNeed;
+
     if (!targetPump) {
       const pressureHigh = state.runoffOverflowPct >= 45 || state.parcels.length >= level.maxActiveParcels - 2;
       let bestPriority = -Infinity;
       for (let i = 0; i < state.pumps.length; i++) {
         const p = state.pumps[i];
+        if (onlyServeCisterns && p.targetKind !== 'cistern') continue;
         if (!pumpReachableNeed(state, p)) continue;
 
         const waiting = getWaitingParcels(state, p);
@@ -236,11 +263,12 @@
 
         const sameTerrace = Math.abs(v.y - p.y) < 35 ? 1 : 0;
         const distPenalty = (Math.abs(v.x - p.x) + Math.abs(v.y - p.y) * 1.4) * 0.05;
-        const cisternBonus = p.targetKind === 'cistern' ? 160 : 0;
+        const cisternBonus = p.targetKind === 'cistern' ? 180 : 0;
+        const incomingWeight = p.targetKind === 'cistern' ? 120 : 50;
         const waitWeight = pressureHigh ? 250 : 200;
         const priority =
           waiting * waitWeight +
-          incoming * 50 +
+          incoming * incomingWeight +
           cisternBonus +
           sameTerrace * 30 -
           distPenalty;
@@ -254,8 +282,15 @@
 
     // Fallback: wait near first needed pump if waiting for feeder spawn
     if (!targetPump) {
-      targetPump =
-        state.pumps.find((p) => pumpReachableNeed(state, p)) || state.pumps[0];
+      if (onlyServeCisterns) {
+        targetPump = state.pumps.find(
+          (p) => p.targetKind === 'cistern' && pumpReachableNeed(state, p)
+        );
+      }
+      if (!targetPump) {
+        targetPump =
+          state.pumps.find((p) => pumpReachableNeed(state, p)) || state.pumps[0];
+      }
     }
 
     // 4. Execute rotation if docked at target pump & work is ready

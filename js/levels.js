@@ -252,8 +252,8 @@
       parTimeSec: 110,
       rainIntensity: 1.25,
       lightning: true,
-      parcelSpawnInterval: 4.0,
-      maxActiveParcels: 10,
+      parcelSpawnInterval: 4.2,
+      maxActiveParcels: 12,
       overflowRisePerSpill: 8,
       overflowPassiveDrain: 1.8,
       terraces: [
